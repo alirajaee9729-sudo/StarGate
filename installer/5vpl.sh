@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 umask 077
 
-SCRIPT_VERSION="1.0.9"
+SCRIPT_VERSION="1.0.13"
 CONTRACT_VERSION="ovl-vpn-node-v2"
 LOG="/var/log/5vpl-install.log"
 STATE_DIR="/etc/ovl"
@@ -575,17 +575,20 @@ chmod 0600 /etc/ipsec.secrets
 if ! grep -Fq "/etc/letsencrypt/live/$DOMAIN/privkey.pem" /etc/ipsec.secrets; then
   printf ': RSA /etc/letsencrypt/live/%s/privkey.pem\n' "$DOMAIN" >> /etc/ipsec.secrets
 fi
-if grep -q '^: PSK ' /etc/ipsec.secrets; then
-  L2TP_PSK=""
-else
-  if [[ -s /etc/ovl/l2tp.psk ]]; then
-    L2TP_PSK="$(< /etc/ovl/l2tp.psk)"
-  else
-    ask_secret L2TP_PSK "IPsec pre-shared key for L2TP (PSK)"
-    printf '%s' "$L2TP_PSK" > /etc/ovl/l2tp.psk
-    chmod 0600 /etc/ovl/l2tp.psk
-  fi
-  [[ "$L2TP_PSK" =~ ^[A-Za-z0-9._-]{20,128}$ ]] || die "L2TP PSK format is invalid."
+if [[ -s /etc/ovl/l2tp.psk ]]; then
+  L2TP_PSK="$(tr -d '\r\n' < /etc/ovl/l2tp.psk)"
+  [[ "$L2TP_PSK" =~ ^[A-Za-z0-9._-]{5,128}$ ]] || die "L2TP PSK must be 5-128 characters (letters, digits, dot, underscore or hyphen)."
+  TMP_IPSEC_SECRETS="$(mktemp)"
+  awk '!/^:[[:space:]]+PSK[[:space:]]/' /etc/ipsec.secrets > "$TMP_IPSEC_SECRETS"
+  printf ': PSK "%s"\n' "$L2TP_PSK" >> "$TMP_IPSEC_SECRETS"
+  install -m 0600 "$TMP_IPSEC_SECRETS" /etc/ipsec.secrets
+  rm -f "$TMP_IPSEC_SECRETS"
+elif ! grep -q '^: PSK ' /etc/ipsec.secrets; then
+  ask_secret L2TP_PSK "IPsec pre-shared key for L2TP (PSK)"
+  [[ "$L2TP_PSK" =~ ^[A-Za-z0-9._-]{5,128}$ ]] || die "L2TP PSK must be 5-128 characters (letters, digits, dot, underscore or hyphen)."
+  install -d -m 0700 /etc/ovl
+  printf '%s' "$L2TP_PSK" > /etc/ovl/l2tp.psk
+  chmod 0600 /etc/ovl/l2tp.psk
   printf ': PSK "%s"\n' "$L2TP_PSK" >> /etc/ipsec.secrets
 fi
 unset L2TP_PSK
@@ -677,6 +680,9 @@ EOF
 fi
 # PPP radius client (radiusclient-ng compatible layout)
 install -d -m 0755 /etc/radiusclient
+backup_file /etc/radiusclient/port-id-map
+touch /etc/radiusclient/port-id-map
+chmod 0644 /etc/radiusclient/port-id-map
 backup_file /etc/radiusclient/dictionary.ovl
 cat > /etc/radiusclient/dictionary.ovl <<'DICT'
 # OVL L2TP RADIUS dictionary
@@ -700,6 +706,7 @@ ATTRIBUTE Acct-Delay-Time 41 integer
 ATTRIBUTE Acct-Input-Octets 42 integer
 ATTRIBUTE Acct-Output-Octets 43 integer
 ATTRIBUTE Acct-Session-Id 44 string
+ATTRIBUTE Acct-Authentic 45 integer
 ATTRIBUTE Acct-Session-Time 46 integer
 ATTRIBUTE Acct-Input-Packets 47 integer
 ATTRIBUTE Acct-Output-Packets 48 integer
@@ -729,20 +736,146 @@ VALUE Service-Type Framed-User 2
 VALUE Service-Type Login-User 1
 VALUE Service-Type Authenticate-Only 8
 DICT
+backup_file /etc/radiusclient/radiusclient.conf
 cat > /etc/radiusclient/radiusclient.conf <<EOF
-authserver $RADIUS_IP:$L2TP_RADIUS_AUTH_PORT
-acctserver $RADIUS_IP:$L2TP_RADIUS_ACCT_PORT
+authserver 127.0.0.1:1814
+acctserver 127.0.0.1:1815
 servers /etc/radiusclient/servers
 dictionary /etc/radiusclient/dictionary.ovl
-nas-identifier $L2TP_NAS_ID
-bindaddr $RADIUS_SOURCE
+login_tries 4
+login_timeout 60
+nologin /etc/nologin
+issue /etc/issue
+seqfile /var/run/radius.seq
 radius_timeout 5
 radius_retries 3
+mapfile /etc/radiusclient/port-id-map
+bindaddr 127.0.0.1
 EOF
+backup_file /etc/radiusclient/servers
 cat > /etc/radiusclient/servers <<EOF
 $RADIUS_IP $RADIUS_SECRET
+127.0.0.1 $RADIUS_SECRET
 EOF
 chmod 0600 /etc/radiusclient/radiusclient.conf /etc/radiusclient/servers
+
+# Local L2TP RADIUS proxy: auth adds Message-Authenticator; accounting is forwarded unchanged.
+backup_file /usr/local/lib/ovl/l2tp-radius-ma-proxy.py
+backup_file /etc/ovl/l2tp-radius-proxy.env
+backup_file /etc/systemd/system/ovl-l2tp-radius-ma-proxy.service
+install -d -m 0755 /usr/local/lib/ovl
+cat > /etc/ovl/l2tp-radius-proxy.env <<EOF
+UPSTREAM_IP=$RADIUS_IP
+AUTH_PORT=$L2TP_RADIUS_AUTH_PORT
+ACCT_PORT=$L2TP_RADIUS_ACCT_PORT
+EOF
+chmod 0600 /etc/ovl/l2tp-radius-proxy.env
+cat > /usr/local/lib/ovl/l2tp-radius-ma-proxy.py <<'PYPROXY'
+#!/usr/bin/python3
+import hashlib, hmac, os, socket, struct, threading
+LISTEN_IP = '127.0.0.1'
+UPSTREAM_IP = os.environ['UPSTREAM_IP']
+AUTH_PORT = int(os.environ.get('AUTH_PORT', '1814'))
+ACCT_PORT = int(os.environ.get('ACCT_PORT', '1815'))
+SERVERS = '/etc/radiusclient/servers'
+
+def get_secret():
+    with open(SERVERS, encoding='ascii') as f:
+        for line in f:
+            fields = line.split('#', 1)[0].split()
+            if len(fields) >= 2 and fields[0] == UPSTREAM_IP:
+                return fields[1].encode('ascii')
+    raise RuntimeError('dedicated RADIUS secret not found')
+
+SECRET = get_secret()
+
+def add_message_authenticator(packet):
+    if len(packet) < 20:
+        raise ValueError('short RADIUS packet')
+    code, ident, length = struct.unpack('!BBH', packet[:4])
+    if length != len(packet) or length > 4096:
+        raise ValueError('invalid RADIUS length')
+    if code != 1:
+        return packet
+    pos, found = 20, False
+    while pos < length:
+        if pos + 2 > length:
+            raise ValueError('truncated attribute')
+        at, al = packet[pos], packet[pos + 1]
+        if al < 2 or pos + al > length:
+            raise ValueError('invalid attribute length')
+        if at == 80:
+            if al != 18:
+                raise ValueError('invalid Message-Authenticator length')
+            found = True
+        pos += al
+    if found:
+        return packet
+    p = bytearray(packet + bytes((80, 18)) + bytes(16))
+    p[2:4] = struct.pack('!H', len(p))
+    p[-16:] = hmac.new(SECRET, bytes(p), hashlib.md5).digest()
+    return bytes(p)
+
+def handle(data, peer, upstream_port, is_auth, listener_socket):
+    if peer[0] not in ('127.0.0.1', '::1'):
+        return
+    try:
+        outgoing = add_message_authenticator(data) if is_auth else data
+        if len(outgoing) < 20 or struct.unpack('!H', outgoing[2:4])[0] != len(outgoing):
+            return
+    except Exception:
+        return
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as up:
+        up.settimeout(8)
+        try:
+            up.sendto(outgoing, (UPSTREAM_IP, upstream_port))
+            response, _ = up.recvfrom(4096)
+            if len(response) >= 20 and response[1] == data[1]:
+                listener_socket.sendto(response, peer)
+        except (OSError, socket.timeout):
+            pass
+
+def listener(port, upstream_port, is_auth):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.bind((LISTEN_IP, port))
+    while True:
+        data, peer = s.recvfrom(4096)
+        threading.Thread(target=handle, args=(data, peer, upstream_port, is_auth, s), daemon=True).start()
+
+def main():
+    threading.Thread(target=listener, args=(1814, AUTH_PORT, True), daemon=True).start()
+    listener(1815, ACCT_PORT, False)
+
+if __name__ == '__main__':
+    main()
+PYPROXY
+chmod 0750 /usr/local/lib/ovl/l2tp-radius-ma-proxy.py
+cat > /etc/systemd/system/ovl-l2tp-radius-ma-proxy.service <<'UNIT'
+[Unit]
+Description=OVL L2TP RADIUS authentication and accounting compatibility proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/ovl/l2tp-radius-proxy.env
+ExecStart=/usr/bin/python3 /usr/local/lib/ovl/l2tp-radius-ma-proxy.py
+Restart=always
+RestartSec=2
+User=root
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/etc/radiusclient/servers /etc/ovl/l2tp-radius-proxy.env /usr/local/lib/ovl/l2tp-radius-ma-proxy.py
+RestrictAddressFamilies=AF_INET AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 /etc/systemd/system/ovl-l2tp-radius-ma-proxy.service
+systemctl daemon-reload
+systemctl enable --now ovl-l2tp-radius-ma-proxy.service
 
 # Firewall: add only protocol ports and enable forwarding; never flush existing rules.
 sysctl_file="/etc/sysctl.d/90-ovl-vpn.conf"
@@ -1012,11 +1145,10 @@ if ocserv --test-config --config=/etc/ocserv/ocserv.conf >/dev/null 2>&1; then
 else
   warn "OCserv validation failed; the service was not started."
 fi
-if ipsec start >/dev/null 2>&1; then
+if ipsec restart >/dev/null 2>&1; then
   ipsec rereadall >/dev/null 2>&1 || true
-  systemctl restart strongswan-starter || true
 else
-  warn "StrongSwan did not start; review the configuration."
+  warn "StrongSwan did not restart cleanly; review the configuration."
 fi
 systemctl restart xl2tpd || true
 systemctl restart ovl-vpn-internet-nat.service || warn "VPN NAT rules could not be applied."
@@ -1034,6 +1166,35 @@ backup_file /etc/ovl/wg-api.token
 printf '%s' "$WG_API_TOKEN" > "$STATE_DIR/wg-api.token"
 chmod 0600 "$STATE_DIR/wg-api.token"
 chmod 0600 /etc/ovl/wg-api.token
+# Verify all three RADIUS consumers and the persistent state use the same secret.
+python3 - "$RADIUS_IP" <<'PYRADIUSCHECK'
+import pathlib, re, sys
+upstream = sys.argv[1]
+expected = pathlib.Path('/etc/ovl/radius.secret').read_text().strip()
+def server_secret(path, address):
+    for line in pathlib.Path(path).read_text().splitlines():
+        fields = line.split('#', 1)[0].split()
+        if len(fields) >= 2 and fields[0] == address:
+            return fields[1]
+    raise SystemExit('Missing RADIUS server entry: ' + path + ' / ' + address)
+def config_secret(path):
+    match = re.search(r'(?m)^\s*secret\s*=\s*(\S+)', pathlib.Path(path).read_text())
+    if not match:
+        raise SystemExit('Missing RADIUS secret directive: ' + path)
+    return match.group(1).strip('"')
+checks = [
+    server_secret('/etc/radiusclient/servers', upstream),
+    server_secret('/etc/radiusclient/servers', '127.0.0.1'),
+    server_secret('/etc/radcli/servers', upstream),
+    config_secret('/etc/strongswan.d/charon/eap-radius.conf'),
+]
+state = pathlib.Path('/etc/ovl/5vpl.conf').read_text()
+state_match = re.search(r'(?m)^RADIUS_SECRET=(.*)$', state)
+if not state_match or state_match.group(1).strip().strip('"') != expected:
+    raise SystemExit('Persistent RADIUS state does not match /etc/ovl/radius.secret.')
+if any(value != expected for value in checks):
+    raise SystemExit('RADIUS secret mismatch between protocol clients; refusing to continue.')
+PYRADIUSCHECK
 unset RADIUS_SECRET WG_API_TOKEN
 if [[ -n "$WG_CA_FILE" && -f "$WG_CA_FILE" ]]; then chmod 0644 "$WG_CA_FILE"; fi
 
