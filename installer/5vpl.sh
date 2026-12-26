@@ -5,7 +5,7 @@
 set -Eeuo pipefail
 umask 077
 
-SCRIPT_VERSION="1.0.7"
+SCRIPT_VERSION="1.0.9"
 CONTRACT_VERSION="ovl-vpn-node-v2"
 LOG="/var/log/5vpl-install.log"
 STATE_DIR="/etc/ovl"
@@ -238,6 +238,7 @@ apt-get install -y --no-install-recommends \
   openvpn easy-rsa wireguard wireguard-tools \
   ocserv libradcli4 freeradius-utils certbot \
   strongswan strongswan-pki libcharon-extra-plugins \
+  libcharon-extauth-plugins libstrongswan-standard-plugins \
   xl2tpd ppp
 
 # Obtain one domain certificate for OCserv and IKEv2. Port 80 must be externally reachable.
@@ -638,32 +639,40 @@ print(f"{n.network_address+10}-{n.broadcast_address-1}")
 PYNET
 )
 local ip = $(first_host "$L2TP_NET")
-require chap = yes
-refuse pap = yes
 require authentication = yes
 name = $L2TP_NAS_ID
+ppp debug = no
 pppoptfile = /etc/ppp/options.xl2tpd
 length bit = yes
+require chap = no
+refuse pap = no
+refuse chap = no
 EOF
 fi
 if [[ ! -s /etc/ppp/options.xl2tpd ]] || grep -q '^# OVL generated' /etc/ppp/options.xl2tpd 2>/dev/null; then
   backup_file /etc/ppp/options.xl2tpd
   cat > /etc/ppp/options.xl2tpd <<EOF
 # OVL generated; contract $CONTRACT_VERSION
+name l2tpd
+plugin radius.so
+plugin radattr.so
+radius-config-file /etc/radiusclient/radiusclient.conf
+map-to-ifname
+avpair NAS-Identifier=$L2TP_NAS_ID
+auth
+refuse-eap
+refuse-pap
+refuse-chap
+refuse-mschap
+require-mschap-v2
 ipcp-accept-local
 ipcp-accept-remote
 ms-dns 1.1.1.1
-ms-dns 1.0.0.1
-auth
-require-mschap-v2
-mtu 1400
-mru 1400
-lock
-proxyarp
+ms-dns 9.9.9.9
 connect-delay 5000
-plugin radius.so
-plugin radattr.so
-avpair NAS-Identifier=$L2TP_NAS_ID
+nodefaultroute
+mtu 1450
+mru 1450
 EOF
 fi
 # PPP radius client (radiusclient-ng compatible layout)
