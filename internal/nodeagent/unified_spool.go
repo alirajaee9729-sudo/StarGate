@@ -227,7 +227,7 @@ func DrainUnified(ctx context.Context, cfg UnifiedConfig, spool *UnifiedSpool) (
 	}
 	acked := 0
 	for _, event := range events {
-		if _, err := SendUnified(ctx, cfg, event); err != nil {
+		if _, err := sendUnifiedWithRetry(ctx, cfg, event, SendUnified); err != nil {
 			return acked, err
 		}
 		if err := spool.Ack(event); err != nil {
