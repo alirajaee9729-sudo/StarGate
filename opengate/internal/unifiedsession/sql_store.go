@@ -157,13 +157,41 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		return EventResult{}, ErrNodeNotActive
 	}
 	serverUUID := mappedServer.String
+	// Check idempotency before any session mutation. Reusing an event key with
+	// a different payload or session identity is a conflict, not a duplicate.
+	var priorSession, priorPayload string
+	priorErr := tx.QueryRowContext(ctx, `SELECT session_uuid,payload_sha256 FROM ovl_unified_event_ledger WHERE node_uuid=? AND event_key=?`, e.NodeUUID, e.EventKey).Scan(&priorSession, &priorPayload)
+	if priorErr == nil {
+		if priorSession != e.SessionUUID || priorPayload != e.PayloadSHA256 {
+			return EventResult{}, ErrEventKeyConflict
+		}
+		var priorState string
+		if err = tx.QueryRowContext(ctx, `SELECT state FROM ovl_unified_shadow_sessions WHERE session_uuid=?`, e.SessionUUID).Scan(&priorState); err != nil {
+			return EventResult{}, err
+		}
+		if err = tx.Commit(); err != nil {
+			return EventResult{}, err
+		}
+		return EventResult{Duplicate: true, State: priorState}, nil
+	} else if !errors.Is(priorErr, sql.ErrNoRows) {
+		return EventResult{}, priorErr
+	}
 	if e.Type == Start {
 		var reservedUser uint64
-		reserveErr := tx.QueryRowContext(ctx, `SELECT user_id FROM ovl_unified_capacity_reservations WHERE session_uuid=? FOR UPDATE`, e.SessionUUID).Scan(&reservedUser)
-		if reserveErr == nil && reservedUser != e.UserID {
-			return EventResult{}, ErrSessionIdentity
-		} else if reserveErr != nil && !errors.Is(reserveErr, sql.ErrNoRows) {
+		var reservationState string
+		var reservationExpiry int64
+		reserveErr := tx.QueryRowContext(ctx, `SELECT user_id,reservation_state,lease_expires_at FROM ovl_unified_capacity_reservations WHERE session_uuid=? FOR UPDATE`, e.SessionUUID).Scan(&reservedUser, &reservationState, &reservationExpiry)
+		if errors.Is(reserveErr, sql.ErrNoRows) {
+			return EventResult{}, ErrReservationMissing
+		}
+		if reserveErr != nil {
 			return EventResult{}, reserveErr
+		}
+		if reservedUser != e.UserID {
+			return EventResult{}, ErrSessionIdentity
+		}
+		if reservationState != "pending" || reservationExpiry <= e.ReceivedAt {
+			return EventResult{}, ErrReservationClosed
 		}
 		sessionKey, _ := SessionKey(e.NodeUUID, e.Protocol, e.ExternalSessionID)
 		_, err = tx.ExecContext(ctx, `INSERT INTO ovl_unified_shadow_sessions(session_uuid,session_key,user_id,username,protocol,server_uuid,node_uuid,external_session_id,state,started_at,last_seen_at,lease_expires_at,last_input_bytes,last_output_bytes,total_input_bytes,total_output_bytes,source_event_key) VALUES (?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE session_uuid=session_uuid`, e.SessionUUID, sessionKey, e.UserID, e.Username, string(e.Protocol), serverUUID, e.NodeUUID, e.ExternalSessionID, e.EventTime, e.EventTime, e.EventTime+int64(e.LeaseTTL.Seconds()), e.InputBytes, e.OutputBytes, e.InputBytes, e.OutputBytes, e.EventKey)
@@ -183,16 +211,6 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 	}
 	if userID != e.UserID || username != e.Username || protocol != string(e.Protocol) || nodeUUID != e.NodeUUID || serverStored != serverUUID || externalID != e.ExternalSessionID {
 		return EventResult{}, ErrSessionIdentity
-	}
-	var existing int
-	err = tx.QueryRowContext(ctx, `SELECT 1 FROM ovl_unified_event_ledger WHERE node_uuid=? AND event_key=?`, e.NodeUUID, e.EventKey).Scan(&existing)
-	if err == nil {
-		if err = tx.Commit(); err != nil {
-			return EventResult{}, err
-		}
-		return EventResult{Duplicate: true, State: state}, nil
-	} else if !errors.Is(err, sql.ErrNoRows) {
-		return EventResult{}, err
 	}
 	if state == "stopped" || state == "expired" {
 		return EventResult{}, ErrSessionStopped
