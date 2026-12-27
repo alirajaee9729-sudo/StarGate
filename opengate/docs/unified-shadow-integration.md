@@ -44,3 +44,26 @@ tree under `internal/adapters/radius/unified_identity.go` and
 snapshot and does not yet contain the complete legacy adapter package; the
 full source package must be synchronized before this helper can be considered
 self-contained in the GitHub repository. No node producer is connected.
+
+
+## OpenVPN and WireGuard identity audit
+
+Read-only inspection of GER1 and GER2 confirms that the current OpenVPN
+connect hooks send profile name, node label and virtual IP; disconnect adds
+byte counters. Both configurations enable `duplicate-cn`. The current hook
+payload has no per-connection session UUID or source event ID, so it cannot
+be used as a canonical session identity. A future adapter must receive a
+reliable per-client connection identifier and persist the same identity
+through disconnect. Username and virtual IP are explicitly insufficient.
+
+The current WireGuard poller persists an `ovl_vpn_sessions.session_key` for
+each continuous online period. Its observed liveness policy is an enabled peer
+plus either a fresh handshake within 180 seconds or an increase in server RX
+bytes; server TX alone is not proof of life. A reconnect after a stale/stopped
+period creates a new history row, while rekeys during an active period do not
+split it. The persisted history key is the suitable generation input for a
+future shadow adapter, not the public key or handshake timestamp alone.
+Poll snapshots still require a durable event ID/time for retry-safe delivery.
+
+These are audit findings only. No OpenVPN hook, WireGuard poller, FreeRADIUS
+configuration, VPN service, or live accounting path was modified.
