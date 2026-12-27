@@ -89,9 +89,10 @@ fsyncs the directory. Re-enqueueing the same event ID and identical payload
 is idempotent; changed payload under the same ID is rejected.
 
 drain-unified retries pending events in source event-time order. Equal-time
-events are ordered Start, Interim, Heartbeat, Stop, then event ID. A file is
-removed only after a valid response explicitly confirms ok=true and
-observation_only=true. Network, TLS, HTTP, decoding or acknowledgement
+events are ordered Start, Interim, Heartbeat, Stop, then event ID. A Linux
+flock lock serializes drainers so only one process can send/ack a spool at a
+time. A file is removed only after a valid response explicitly confirms
+ok=true and observation_only=true. Network, TLS, HTTP, decoding or acknowledgement
 failures leave the event on disk. Corrupt queue files fail closed.
 
 The server-side event ledger is the second idempotency boundary: if the
