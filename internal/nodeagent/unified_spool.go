@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 )
 
 // UnifiedSpool is a crash-safe, disk-backed outbox for shadow events.
@@ -179,10 +180,47 @@ func syncDirectory(path string) error {
 	return dir.Sync()
 }
 
+var ErrSpoolLocked = errors.New("another unified spool drainer holds the lock")
+
+// acquireDrainLock enforces one active sender per spool directory across
+// processes. The lock file is persistent; flock ownership is released by the
+// kernel when the process exits, including an unclean crash.
+func (s *UnifiedSpool) acquireDrainLock() (func(), error) {
+	if s == nil || s.Dir == "" {
+		return nil, errors.New("unified spool is not initialized")
+	}
+	path := filepath.Join(s.Dir, ".drain.lock")
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) || errors.Is(err, syscall.EAGAIN) {
+			return nil, ErrSpoolLocked
+		}
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
 // DrainUnified sends in deterministic order and acknowledges only after the
 // endpoint confirms observation_only=true. Any failure leaves the current and
 // later events on disk for a subsequent retry.
 func DrainUnified(ctx context.Context, cfg UnifiedConfig, spool *UnifiedSpool) (int, error) {
+	release, err := spool.acquireDrainLock()
+	if err != nil {
+		return 0, err
+	}
+	defer release()
+
 	events, err := spool.Pending()
 	if err != nil {
 		return 0, err
