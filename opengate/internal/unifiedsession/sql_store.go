@@ -48,7 +48,8 @@ func (s Store) ReserveCapacity(ctx context.Context, req ReservationRequest) (Res
 	var oldUser uint64
 	var oldReservation, oldState string
 	var oldExpiry int64
-	err = tx.QueryRowContext(ctx, `SELECT user_id,reservation_uuid,reservation_state,lease_expires_at FROM ovl_unified_capacity_reservations WHERE session_uuid=? FOR UPDATE`, req.SessionUUID).Scan(&oldUser, &oldReservation, &oldState, &oldExpiry)
+	var oldLimit uint32
+	err = tx.QueryRowContext(ctx, `SELECT user_id,reservation_uuid,reservation_state,lease_expires_at,configured_limit FROM ovl_unified_capacity_reservations WHERE session_uuid=? FOR UPDATE`, req.SessionUUID).Scan(&oldUser, &oldReservation, &oldState, &oldExpiry, &oldLimit)
 	if err == nil {
 		if oldUser != req.UserID {
 			return ReservationResult{}, ErrSessionIdentity
@@ -67,7 +68,7 @@ func (s Store) ReserveCapacity(ctx context.Context, req ReservationRequest) (Res
 			if err = tx.Commit(); err != nil {
 				return ReservationResult{}, err
 			}
-			return ReservationResult{Allowed: true, Reason: "already_reserved", ActiveSessions: active, PendingReservations: pending, SessionLimit: req.SessionLimit, LeaseExpiresAt: oldExpiry}, nil
+			return ReservationResult{Allowed: true, Reason: "already_reserved", ActiveSessions: active, PendingReservations: pending, SessionLimit: oldLimit, LeaseExpiresAt: oldExpiry}, nil
 		}
 		return ReservationResult{}, ErrReservationClosed
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -157,6 +158,13 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 	}
 	serverUUID := mappedServer.String
 	if e.Type == Start {
+		var reservedUser uint64
+		reserveErr := tx.QueryRowContext(ctx, `SELECT user_id FROM ovl_unified_capacity_reservations WHERE session_uuid=? FOR UPDATE`, e.SessionUUID).Scan(&reservedUser)
+		if reserveErr == nil && reservedUser != e.UserID {
+			return EventResult{}, ErrSessionIdentity
+		} else if reserveErr != nil && !errors.Is(reserveErr, sql.ErrNoRows) {
+			return EventResult{}, reserveErr
+		}
 		sessionKey, _ := SessionKey(e.NodeUUID, e.Protocol, e.ExternalSessionID)
 		_, err = tx.ExecContext(ctx, `INSERT INTO ovl_unified_shadow_sessions(session_uuid,session_key,user_id,username,protocol,server_uuid,node_uuid,external_session_id,state,started_at,last_seen_at,lease_expires_at,last_input_bytes,last_output_bytes,total_input_bytes,total_output_bytes,source_event_key) VALUES (?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE session_uuid=session_uuid`, e.SessionUUID, sessionKey, e.UserID, e.Username, string(e.Protocol), serverUUID, e.NodeUUID, e.ExternalSessionID, e.EventTime, e.EventTime, e.EventTime+int64(e.LeaseTTL.Seconds()), e.InputBytes, e.OutputBytes, e.InputBytes, e.OutputBytes, e.EventKey)
 		if err != nil {
