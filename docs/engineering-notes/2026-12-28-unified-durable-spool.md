@@ -198,3 +198,23 @@ Backup archive SHA-256 was verified against its recorded checksum. Source direct
 4. Add WireGuard producer in a read-only/shadow-only mode, using persisted session_key and stable event key.
 5. Test producer -> spool -> endpoint using a controlled synthetic node fixture; do not enroll real GER nodes.
 6. Only after WireGuard source identity passes, prepare OpenVPN v3 configuration change as a separate approval gate.
+
+
+## 11. Hardening update — single-drainer lock
+
+A follow-up hardening pass added process-level serialization:
+
+- `UnifiedSpool.acquireDrainLock()` opens `.drain.lock` inside the spool directory with mode 0600.
+- Uses Linux `flock(LOCK_EX | LOCK_NB)`; a second concurrent drainer returns `ErrSpoolLocked` rather than sending or acknowledging concurrently.
+- The lock is kernel-owned and automatically released if the process exits or crashes; the lock file itself is intentionally persistent and is not a stale-lock indicator.
+- `DrainUnified` acquires the lock before reading pending events and releases it on every return path.
+- Enqueue remains independent and may safely append while a drain is in progress; the current drain sees the pending snapshot taken after lock acquisition, and newly enqueued events are picked up by the next drain.
+- Test `TestUnifiedSpoolDrainLockIsExclusiveAndReleasable` verifies exclusivity and release/reacquisition.
+
+Validation after this change on OpenGate:
+- `go test -race ./...` passed.
+- `go vet ./...` passed.
+- Node Agent and Status API builds passed.
+- Updated source and test were synchronized to the draft GitHub branch.
+
+The lock prevents concurrent send/ack races but does not yet implement bounded retry/backoff, disk quotas, temp-file janitor, or cross-platform portability. The implementation currently targets Linux nodes, consistent with the deployment environment.
