@@ -71,7 +71,7 @@ func (r Request) Validate(policy Policy) error {
 	seenSources := make(map[string]struct{}, len(r.SourceCIDRs))
 	for _, raw := range r.SourceCIDRs {
 		canonical, ok := exactHostCIDR(raw)
-		if !ok {
+		if !ok || raw != canonical {
 			return ErrInvalidEnrollment
 		}
 		if _, ok := allowed[canonical]; !ok {
@@ -84,7 +84,9 @@ func (r Request) Validate(policy Policy) error {
 	}
 	seenCapabilities := make(map[string]struct{}, len(r.Capabilities))
 	for _, capability := range r.Capabilities {
-		capability = strings.ToLower(strings.TrimSpace(capability))
+		if capability != strings.ToLower(strings.TrimSpace(capability)) {
+			return ErrInvalidEnrollment
+		}
 		if _, ok := allowedCapabilities[capability]; !ok {
 			return ErrInvalidEnrollment
 		}
