@@ -11,14 +11,16 @@ import (
 )
 
 var (
-	uuidRE               = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
-	digestRE             = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	ErrInvalidRequest    = errors.New("invalid unified-session request")
-	ErrCapacityReached   = errors.New("unified session capacity reached")
-	ErrReservationClosed = errors.New("reservation is closed; use a new session UUID")
-	ErrNodeNotActive     = errors.New("unified-session node is not active and mapped")
-	ErrSessionIdentity   = errors.New("unified-session identity mismatch")
-	ErrSessionStopped    = errors.New("unified session is already stopped")
+	uuidRE                = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
+	digestRE              = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	ErrInvalidRequest     = errors.New("invalid unified-session request")
+	ErrCapacityReached    = errors.New("unified session capacity reached")
+	ErrReservationClosed  = errors.New("reservation is closed; use a new session UUID")
+	ErrNodeNotActive      = errors.New("unified-session node is not active and mapped")
+	ErrSessionIdentity    = errors.New("unified-session identity mismatch")
+	ErrSessionStopped     = errors.New("unified session is already stopped")
+	ErrEventKeyConflict   = errors.New("event key was reused with different event content")
+	ErrReservationMissing = errors.New("a valid pending capacity reservation is required before Start")
 )
 
 type Protocol string
