@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -159,7 +160,7 @@ func SendUnified(ctx context.Context, cfg UnifiedConfig, event UnifiedEvent) (Un
 		return UnifiedResponse{}, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return UnifiedResponse{}, fmt.Errorf("OpenGate unified endpoint returned HTTP %d", resp.StatusCode)
+		return UnifiedResponse{}, &UnifiedHTTPStatusError{StatusCode: resp.StatusCode}
 	}
 	var result UnifiedResponse
 	if err := json.Unmarshal(responseBody, &result); err != nil {
@@ -169,6 +170,79 @@ func SendUnified(ctx context.Context, cfg UnifiedConfig, event UnifiedEvent) (Un
 		return UnifiedResponse{}, errors.New("OpenGate did not acknowledge shadow-only observation")
 	}
 	return result, nil
+}
+
+// UnifiedHTTPStatusError preserves the HTTP status for retry classification.
+type UnifiedHTTPStatusError struct {
+	StatusCode int
+}
+
+func (e *UnifiedHTTPStatusError) Error() string {
+	return fmt.Sprintf("OpenGate unified endpoint returned HTTP %d", e.StatusCode)
+}
+
+const (
+	UnifiedSendMaxAttempts = 4
+	UnifiedSendBaseBackoff = 250 * time.Millisecond
+	UnifiedSendMaxBackoff  = 2 * time.Second
+)
+
+// isRetryableUnifiedError retries only transient transport failures and
+// explicitly transient HTTP statuses. Certificate/identity failures and
+// ordinary 4xx responses are permanent until configuration or policy changes.
+func isRetryableUnifiedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var statusErr *UnifiedHTTPStatusError
+	if errors.As(err, &statusErr) {
+		return statusErr.StatusCode == http.StatusRequestTimeout ||
+			statusErr.StatusCode == http.StatusTooEarly ||
+			statusErr.StatusCode == http.StatusTooManyRequests || statusErr.StatusCode >= 500
+	}
+	var unknownAuthority x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalidCert x509.CertificateInvalidError
+	if errors.As(err, &unknownAuthority) || errors.As(err, &hostname) || errors.As(err, &invalidCert) {
+		return false
+	}
+	var networkErr net.Error
+	return errors.As(err, &networkErr)
+}
+
+// sendUnifiedWithRetry uses bounded exponential backoff. Event identity and
+// body remain unchanged across attempts; each attempt gets a fresh transport
+// nonce/signature. Context cancellation always stops the retry loop promptly.
+func sendUnifiedWithRetry(ctx context.Context, cfg UnifiedConfig, event UnifiedEvent, send func(context.Context, UnifiedConfig, UnifiedEvent) (UnifiedResponse, error)) (UnifiedResponse, error) {
+	var lastErr error
+	delay := UnifiedSendBaseBackoff
+	for attempt := 1; attempt <= UnifiedSendMaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return UnifiedResponse{}, err
+		}
+		response, err := send(ctx, cfg, event)
+		if err == nil {
+			return response, nil
+		}
+		lastErr = err
+		if attempt == UnifiedSendMaxAttempts || !isRetryableUnifiedError(err) {
+			return UnifiedResponse{}, err
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return UnifiedResponse{}, ctx.Err()
+		case <-timer.C:
+		}
+		delay *= 2
+		if delay > UnifiedSendMaxBackoff {
+			delay = UnifiedSendMaxBackoff
+		}
+	}
+	return UnifiedResponse{}, lastErr
 }
 
 func newUnifiedHTTPClient(cfg UnifiedConfig) (*http.Client, error) {
