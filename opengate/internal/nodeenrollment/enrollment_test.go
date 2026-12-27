@@ -72,6 +72,16 @@ func TestValidateRejectsDuplicateAndMalformedIdentity(t *testing.T) {
 	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
 		t.Fatalf("expected slug rejection, got %v", err)
 	}
+	r, p = validRequest(t)
+	r.Capabilities[0] = " OpenVPN "
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected non-canonical capability rejection, got %v", err)
+	}
+	r, p = validRequest(t)
+	r.SourceCIDRs[0] = " 185.129.203.147/32 "
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected non-canonical CIDR rejection, got %v", err)
+	}
 }
 
 func TestExactHostCIDRCanonicalization(t *testing.T) {
