@@ -130,6 +130,26 @@ func TestUnifiedSpoolOrdersLifecycleEventsAtSameTimestamp(t *testing.T) {
 	}
 }
 
+func TestUnifiedSpoolDrainLockIsExclusiveAndReleasable(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := spool.acquireDrainLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.acquireDrainLock(); err != ErrSpoolLocked {
+		t.Fatalf("second drainer lock error=%v, want ErrSpoolLocked", err)
+	}
+	release()
+	releaseAgain, err := spool.acquireDrainLock()
+	if err != nil {
+		t.Fatalf("lock was not released: %v", err)
+	}
+	releaseAgain()
+}
+
 func TestUnifiedSpoolUsesPrivatePermissions(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "spool")
 	spool, err := NewUnifiedSpool(dir)
