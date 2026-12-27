@@ -45,10 +45,12 @@ and the four-attempt cap. Verification on OpenGate:
 
 No GER1/GER2 access or changes in this stage. No node enrollment, agent
 installation, hook/poller modification, live auth/quota/accounting change or
-production traffic cutover. PR #1 remains Draft and unmerged. The OpenGate
-source directory has no `.git` metadata, so the exact changed files must be
-explicitly synchronized to the PR branch and clean-clone buildability remains
-a separate gate.
+production traffic cutover. PR #1 remains Draft and unmerged. The OpenGate source directory has no
+`.git` metadata, so files were synchronized explicitly through the GitHub
+contents API. A fresh shallow clone of the PR branch subsequently passed
+`go test -race ./...`, `go vet ./...`, and both Node Agent and Status API
+builds. This confirms clean-clone buildability at the audited commit; it does
+not authorize deployment, enrollment or merge.
 
 ## Lost-response test
 
@@ -60,3 +62,15 @@ the spool file. This exercises the client-side response-loss window and
 confirms that the queue is not acknowledged on an ambiguous first attempt.
 The server-side SQL ledger's duplicate-event and changed-payload conflict
 behavior is separately covered by the unified-session SQL integration test.
+
+## Repository baseline restoration
+
+The first clean-clone attempt exposed missing root module metadata and 61
+baseline Go source/test files in the PR branch. Those files were restored
+from the verified OpenGate source tree, including `go.mod` and `go.sum`.
+An incomplete duplicate `opengate/internal/nodeagent/unified.go` fragment
+was removed because the canonical implementation is under
+`internal/nodeagent` and the duplicate prevented `go test ./...` from
+compiling. Connector-added annotation artifacts were stripped from all
+affected source/document files. A fresh clone then passed race tests, vet and
+both required builds at commit `c70ca80f078d2a6c0f314242956ad67f602cb6da`.
