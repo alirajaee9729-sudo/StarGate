@@ -15,7 +15,7 @@ Committed reservations are not counted because their active session row represen
 
 ## Event ingestion
 
-`Store.ApplyEvent` requires an active `ovl_nodes` row with an explicit `server_uuid` mapping. It verifies the optional asserted server UUID, then atomically writes the session state and the node-scoped event ledger. Start commits a matching pending capacity reservation in the same transaction. Duplicate event keys are idempotent. Stale non-Stop events are recorded as quarantined and do not move session counters or leases backward. A delayed Stop closes only its exact session and ignores stale counters. A stopped/expired session cannot be reopened by a later event.
+`Store.ApplyEvent` requires an active `ovl_nodes` row with an explicit `server_uuid` mapping. It verifies the optional asserted server UUID, then atomically writes the session state and the node-scoped event ledger. Start requires a matching, unexpired pending capacity reservation and commits it in the same transaction; an unreserved Start is rejected before a session row can be created. Duplicate event keys are idempotent only when both the session UUID and payload digest match; reusing a key with changed content is a conflict. Stale non-Stop events are recorded as quarantined and do not move session counters or leases backward. A delayed Stop closes only its exact session and ignores stale counters. A stopped/expired session cannot be reopened by a later event.
 
 Counter values are treated as cumulative source counters. A source counter reset contributes the new counter value as the next delta; totals remain monotonic. Heartbeats extend liveness only and do not alter byte counters.
 
