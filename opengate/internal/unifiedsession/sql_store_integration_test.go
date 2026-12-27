@@ -112,9 +112,14 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 	sessionUUID := randomUUID(t)
 	reservationUUID := randomUUID(t)
 	now := time.Now().Unix()
-	res, err := store.ReserveCapacity(ctx, ReservationRequest{ReservationUUID: reservationUUID, SessionUUID: sessionUUID, UserID: eventUser, SessionLimit: 2, TTL: 2 * time.Minute, Now: time.Unix(now, 0)})
+	reservationRequest := ReservationRequest{ReservationUUID: reservationUUID, SessionUUID: sessionUUID, UserID: eventUser, SessionLimit: 2, TTL: 2 * time.Minute, Now: time.Unix(now, 0)}
+	res, err := store.ReserveCapacity(ctx, reservationRequest)
 	if err != nil || !res.Allowed {
 		t.Fatalf("reserve before Start: %+v %v", res, err)
+	}
+	res, err = store.ReserveCapacity(ctx, reservationRequest)
+	if err != nil || !res.Allowed || res.Reason != "already_reserved" {
+		t.Fatalf("reservation retry was not idempotent: %+v %v", res, err)
 	}
 	mkEvent := func(typ EventType, at int64, in, out uint64, tag string) Event {
 		return Event{NodeUUID: nodeUUID, EventKey: digest(nodeUUID + "|" + tag), SessionUUID: sessionUUID, Protocol: OpenVPN, ExternalSessionID: "integration-session", UserID: eventUser, Username: "unified-integration-user", Type: typ, EventTime: at, ReceivedAt: time.Now().Unix(), LeaseTTL: 90 * time.Second, InputBytes: in, OutputBytes: out, PayloadSHA256: digest(tag)}
