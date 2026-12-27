@@ -145,15 +145,15 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		return EventResult{}, err
 	}
 	defer tx.Rollback()
-	var nodeStatus string
+	var nodeStatus, serverStatus string
 	var mappedServer sql.NullString
-	if err = tx.QueryRowContext(ctx, `SELECT status,server_uuid FROM ovl_nodes WHERE node_uuid=?`, e.NodeUUID).Scan(&nodeStatus, &mappedServer); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT n.status,n.server_uuid,s.status FROM ovl_nodes n JOIN ovl_server_registry s ON s.server_uuid=n.server_uuid WHERE n.node_uuid=?`, e.NodeUUID).Scan(&nodeStatus, &mappedServer, &serverStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return EventResult{}, ErrNodeNotActive
 		}
 		return EventResult{}, err
 	}
-	if nodeStatus != "active" || !mappedServer.Valid || (e.ServerUUID != "" && e.ServerUUID != mappedServer.String) {
+	if nodeStatus != "active" || serverStatus != "active" || !mappedServer.Valid || (e.ServerUUID != "" && e.ServerUUID != mappedServer.String) {
 		return EventResult{}, ErrNodeNotActive
 	}
 	serverUUID := mappedServer.String
