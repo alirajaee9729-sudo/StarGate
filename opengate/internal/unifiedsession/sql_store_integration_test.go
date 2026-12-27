@@ -66,6 +66,16 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 	}()
 	store := Store{DB: db}
 
+	// A Start without a valid capacity reservation must never create a session.
+	unreserved := Event{NodeUUID: nodeUUID, EventKey: digest("unreserved-start"), SessionUUID: randomUUID(t), Protocol: OpenVPN, ExternalSessionID: "unreserved", UserID: 910000000000001, Username: "unified-integration-user", Type: Start, EventTime: time.Now().Unix(), ReceivedAt: time.Now().Unix(), LeaseTTL: 90 * time.Second, PayloadSHA256: digest("unreserved-payload")}
+	if _, e := store.ApplyEvent(ctx, unreserved); e != ErrReservationMissing {
+		t.Fatalf("expected Start without reservation to fail, got %v", e)
+	}
+	var unreservedCount int
+	if e := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM ovl_unified_shadow_sessions WHERE session_uuid=?`, unreserved.SessionUUID).Scan(&unreservedCount); e != nil || unreservedCount != 0 {
+		t.Fatalf("unreserved Start created a session: count=%d err=%v", unreservedCount, e)
+	}
+
 	// 100 concurrent admissions for one account with a global limit of three.
 	const userID uint64 = 910000000000001
 	const workers = 100
@@ -160,6 +170,11 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 	got, err = store.ApplyEvent(ctx, start)
 	if err != nil || !got.Duplicate {
 		t.Fatalf("duplicate Start: %+v %v", got, err)
+	}
+	conflictingRetry := start
+	conflictingRetry.PayloadSHA256 = digest("changed-payload-with-same-event-key")
+	if _, err = store.ApplyEvent(ctx, conflictingRetry); err != ErrEventKeyConflict {
+		t.Fatalf("expected event-key content conflict, got %v", err)
 	}
 	interim := mkEvent(Interim, now+1, 150, 260, "interim")
 	got, err = store.ApplyEvent(ctx, interim)
