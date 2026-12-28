@@ -112,7 +112,7 @@ func TestPersistDisconnectInsertAndUpdateOrder(t *testing.T) {
 			if calls[2].query != InsertStateConnect {
 				t.Fatalf("third query = %q", calls[2].query)
 			}
-			wantCount := []driver.NamedValue{{Ordinal: 1, Value: "profile-x"}, {Ordinal: 2, Value: "srv-y"}}
+			wantCount := []driver.NamedValue{{Ordinal: 1, Value: "profile-x"}, {Ordinal: 2, Value: "srv-y"}, {Ordinal: 3, Value: "cust-z"}, {Ordinal: 4, Value: LegacyUsageType}}
 			if !reflect.DeepEqual(calls[0].args, wantCount) {
 				t.Fatalf("count args = %#v", calls[0].args)
 			}
@@ -123,8 +123,11 @@ func TestPersistDisconnectInsertAndUpdateOrder(t *testing.T) {
 			if tc.count == 0 && len(calls[1].args) != 8 {
 				t.Fatalf("insert args count = %d", len(calls[1].args))
 			}
-			if tc.count > 0 && len(calls[1].args) != 6 {
-				t.Fatalf("update args count = %d", len(calls[1].args))
+			if tc.count > 0 {
+				wantUpdate := []driver.NamedValue{{Ordinal: 1, Value: int64(11)}, {Ordinal: 2, Value: int64(22)}, {Ordinal: 3, Value: int64(33)}, {Ordinal: 4, Value: int64(1700000000)}, {Ordinal: 5, Value: "profile-x"}, {Ordinal: 6, Value: "srv-y"}, {Ordinal: 7, Value: "cust-z"}, {Ordinal: 8, Value: LegacyUsageType}}
+				if !reflect.DeepEqual(calls[1].args, wantUpdate) {
+					t.Fatalf("update args = %#v, want %#v", calls[1].args, wantUpdate)
+				}
 			}
 		})
 	}
