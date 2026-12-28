@@ -1,6 +1,9 @@
 package wireguard
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
@@ -136,5 +139,67 @@ func TestToUnifiedEventFromLegacyRecordRejectsUnknownLifecycle(t *testing.T) {
 	}
 	if _, err := ToUnifiedEventFromLegacyRecord(unifiedTestNode, record); err == nil {
 		t.Fatal("adapter invented support for an unobserved legacy lifecycle type")
+	}
+}
+
+func TestResolveLegacySessionGenerationRequiresExactlyOneIntervalMatch(t *testing.T) {
+	pub := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	sum := sha256.Sum256([]byte(pub))
+	peerKey := "wireguard:ger1:" + hex.EncodeToString(sum[:])
+	base := LegacyAccountingSourceEvent{
+		PeerAccountingKey: peerKey, UserID: 42, Server: "ger1", EventKey: stableWGEvent,
+		Username: "alice", EventType: "Interim-Update", InputTotalBytes: 1200,
+		OutputTotalBytes: 3400, EventTime: 150,
+	}
+	candidate := LegacySessionCandidate{
+		SessionKey: persistedWGSession, UserID: 42, Server: "ger1", PublicKey: pub,
+		StartedAt: 100, LastUpdate: 200,
+	}
+	got, err := ResolveLegacySessionGeneration(base, []LegacySessionCandidate{candidate})
+	if err != nil || got.SessionKey != persistedWGSession {
+		t.Fatalf("unique generation not resolved: got=%+v err=%v", got, err)
+	}
+	if _, err := ResolveLegacySessionGeneration(base, nil); !errors.Is(err, ErrWireGuardGenerationUnmatched) {
+		t.Fatalf("expected unmatched error, got %v", err)
+	}
+	second := candidate
+	second.SessionKey = "wireguard:ger1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	if _, err := ResolveLegacySessionGeneration(base, []LegacySessionCandidate{candidate, second}); !errors.Is(err, ErrWireGuardGenerationAmbiguous) {
+		t.Fatalf("expected ambiguous error, got %v", err)
+	}
+}
+
+func TestResolveLegacySessionGenerationRejectsWrongPeerUserServerAndTime(t *testing.T) {
+	pub := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	sum := sha256.Sum256([]byte(pub))
+	base := LegacyAccountingSourceEvent{
+		PeerAccountingKey: "wireguard:ger1:" + hex.EncodeToString(sum[:]), UserID: 42,
+		Server: "ger1", EventKey: stableWGEvent, Username: "alice",
+		EventType: "Interim-Update", EventTime: 150,
+	}
+	candidate := LegacySessionCandidate{SessionKey: persistedWGSession, UserID: 42,
+		Server: "ger1", PublicKey: pub, StartedAt: 100, LastUpdate: 200}
+	cases := []LegacySessionCandidate{candidate}
+	bad := candidate
+	bad.UserID = 43
+	cases = append(cases, bad)
+	bad = candidate
+	bad.Server = "ger2"
+	cases = append(cases, bad)
+	bad = candidate
+	bad.StartedAt = 151
+	cases = append(cases, bad)
+	bad = candidate
+	bad.LastUpdate = 149
+	cases = append(cases, bad)
+	for _, c := range cases[1:] {
+		if _, err := ResolveLegacySessionGeneration(base, []LegacySessionCandidate{c}); !errors.Is(err, ErrWireGuardGenerationUnmatched) {
+			t.Fatalf("candidate mismatch was not rejected: %+v err=%v", c, err)
+		}
+	}
+	badEvent := base
+	badEvent.PeerAccountingKey = "wireguard:ger1:" + strings.Repeat("0", 64)
+	if _, err := ResolveLegacySessionGeneration(badEvent, []LegacySessionCandidate{candidate}); !errors.Is(err, ErrWireGuardGenerationUnmatched) {
+		t.Fatalf("wrong peer accounting key accepted: %v", err)
 	}
 }
