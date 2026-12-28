@@ -12,11 +12,11 @@ Scope: OpenGate read-only; no producer execution.
 - GER2: 1 shadow association / 1 generation; one active server-registry match; zero active enrolled nodes. Blocked.
 - GER1: no forward-only association observed at the time of this preflight, so it is not yet a producer input.
 - `ovl_nodes` contains zero rows.
-- The server registry contains two active entries named `ger1` with distinct UUIDs. This is an unresolved identity ambiguity and must be fixed through an explicit server-identity decision before GER1 can be mapped to a node.
+- The obsolete duplicate GER1 legacy ID 4 record, its `server` row and its alias were removed on explicit operator request after exact-scope backup. GER1 now has one active registry identity (legacy ID 1).
 
 ## Decision
 
-Do not create or activate a producer yet. The code path is deliberately gated on unique server UUID and exactly one active node enrollment. Node enrollment is a separate operator approval; this work did not create nodes or keys. Once the identity mapping is approved and enrollment is performed, the next implementation can read only the association table, map using the registered node UUID, enqueue to Durable Spool and retain shadow-only send semantics.
+Do not create or activate a producer yet. The code path is deliberately gated on unique server UUID and exactly one active node enrollment. Node enrollment is a separate operator approval; this work did not create nodes or keys. The duplicate GER1 registry identity has been removed. Once enrollment is separately approved and performed, the next implementation can read only the association table, map using the registered node UUID, enqueue to Durable Spool and retain shadow-only send semantics.
 
 ## Verification
 
