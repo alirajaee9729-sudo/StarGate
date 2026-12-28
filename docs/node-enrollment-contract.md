@@ -61,9 +61,10 @@ infer server identity from a display name or legacy ID alone.
 
 - No HTTP enrollment or activation route is exposed; pending registration was
   performed as a separately audited control-plane SQL transaction.
-- No Node Agent binary or service is installed/started on GER1/GER2. Private
-  keys, CA trust file, strict config and empty durable spool directories are
-  staged locally only.
+- The Node Agent binary is installed at `/usr/local/sbin/ovl-node-agent`
+  on both GER nodes (root:root, 0750); its SHA-256 is identical on both.
+  No Agent systemd unit or process is installed/started. Private keys, CA
+  trust file, strict config and empty durable spool directories are staged.
 - No firewall, VPN service, protocol hook, RADIUS, quota, or live authentication
   behavior is changed.
 - The existing signed `/internal/accounting/shadow` handler writes the legacy
@@ -132,3 +133,24 @@ A no-event `drain-unified` invocation using each staged config returned
 are empty. No systemd unit or Agent process is running. Both Node rows remain
 pending and no producer or poller is enabled. The next gate is signed health
 challenge/replay validation and controlled activation.
+
+
+## Node Agent binary staged (2026-12-28)
+
+The same reproducible build artifact was transferred to both GER nodes in
+small verified chunks, assembled, gzip-tested, and SHA-256 verified before
+installation. Installed path: `/usr/local/sbin/ovl-node-agent`, root:root,
+mode 0750, size 5,029,888 bytes, SHA-256
+`c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587`.
+
+The Agent's strict Unified config and CA/private-key paths were validated on
+both nodes. A synthetic signed `send-unified` probe from each Agent reached
+the unified Go endpoint and returned HTTP 401, which is the expected result
+while the node remains pending. Thus TLS, private-key loading, request signing,
+route and pending-node gate were exercised. The test did not use spool-send,
+was not accepted, and created no accounting record. Temporary transfer parts
+and test event files were removed. Both spool directories remain empty.
+
+No Agent service, background process, protocol producer, polling timer or VPN
+hook was created. Both nodes remain pending (2 pending, 0 active). No VPN
+service was restarted or reconfigured.
