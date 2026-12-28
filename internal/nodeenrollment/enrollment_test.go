@@ -50,7 +50,7 @@ func TestValidateRejectsBroadOrUnapprovedSource(t *testing.T) {
 
 func TestValidateRejectsUnknownServerAndCapability(t *testing.T) {
 	r, p := validRequest(t)
-	r.ServerUUID = "33f1e117-023c-11f2-835a-000c291a6f9a" // duplicate legacy display name; not in policy
+	r.ServerUUID = "00000000-0000-4000-8000-000000000004" // duplicate legacy display name; not in policy
 	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
 		t.Fatalf("expected unknown server UUID rejection, got %v", err)
 	}
