@@ -255,3 +255,17 @@ capture mechanism that persists the exact generation key alongside each
 accounting event is required before safe ingestion can begin. No legacy rows,
 DB schema, PHP poller, Redis state, or live authentication/accounting path
 were modified during this audit.
+
+### Forward-only WireGuard generation association
+
+The live WireGuard accounting transaction now writes a separate
+`ovl_wireguard_shadow_generation_events` association after updating the exact
+`ovl_vpn_sessions` generation row and before commit. This table records the
+legacy peer-scoped event key together with the generation-specific persisted
+session key, a generation-scoped SHA-256 source event ID, event time and
+cumulative per-generation totals. The original accounting ledger key,
+`data_usage`, Redis membership, online status and quota behavior are unchanged.
+The mapping is forward-only: no historical ambiguous events were backfilled.
+`wireguard.ToUnifiedEventFromShadowAssociation` consumes this exact captured
+association and does not infer a generation. The producer remains disconnected
+until node identity/enrollment and server mapping are ready.
