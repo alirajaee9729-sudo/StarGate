@@ -286,7 +286,7 @@ WireGuard endpoint IP through the active WireGuard API endpoint and server
 registry, and cross-checks the legacy server IP. It does not resolve by display
 name because the registry contains two active historical `ger1` rows. The
 active WireGuard endpoint `185.129.203.147` uniquely maps to legacy server ID 1
-(`ger1-legacy-1`); the other `ger1` row (legacy ID 4, internal IP `10.10.10.3`)
-is left untouched. GER2 endpoint `185.129.203.143` maps uniquely to legacy ID 2.
-Both producer gates remain blocked solely because no active node enrollment
-exists yet.
+(`ger1-legacy-1`). The obsolete duplicate legacy ID 4 server, registry and
+alias rows were removed after exact-scope backup and explicit approval. GER2
+endpoint `185.129.203.143` maps uniquely to legacy ID 2. Both producer gates
+remain blocked solely because no active node enrollment exists yet.
