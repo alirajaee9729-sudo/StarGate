@@ -101,3 +101,22 @@ successfully. Do not copy the help banner's sample path over the staged config.
 
 Next gate: implement and test signed health challenge/nonce replay validation
 and a narrowly scoped node activation path before any signed event delivery.
+
+## Node Agent binary staged and local CLI validation (follow-up)
+
+The stripped Linux Node Agent was built on OpenGate from the current source
+and transferred to both GER nodes in 100 KB SFTP chunks. Every chunk's SHA-256
+was checked against the source chunk before assembly. The assembled gzip
+SHA-256 was `b23d31a414024741d6700243518af93cea73615a7898c59932093ff71c21b344`;
+the decompressed binary SHA-256 on both nodes is
+`c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587` (5,029,888
+bytes). It is installed at `/usr/local/sbin/ovl-node-agent`, root:root, mode
+0750.
+
+The CLI help was inspected. The `drain-unified` command was run once on each
+node against its existing strict config and empty durable spool. Both returned
+`{"ok":true,"acknowledged":0}`. This validates binary execution, config/key
+loading, spool opening and empty-queue handling without making an HTTP request
+or sending any event. Spool directories remained empty. No systemd Agent unit,
+producer, poller, timer or hook was installed or started. Both Nodes remain
+pending. VPN service status was unchanged by this work.
