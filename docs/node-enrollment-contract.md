@@ -154,3 +154,12 @@ and test event files were removed. Both spool directories remain empty.
 No Agent service, background process, protocol producer, polling timer or VPN
 hook was created. Both nodes remain pending (2 pending, 0 active). No VPN
 service was restarted or reconfigured.
+
+### Node Agent binary staging follow-up
+
+The Node Agent binary is now installed at `/usr/local/sbin/ovl-node-agent` on
+both GER1 and GER2 (root:root, mode 0750). The binary hash matches on both
+nodes. Running `drain-unified` against each strict config and empty spool
+returned `ok=true, acknowledged=0`; this is a local CLI/config/key/spool test
+and does not issue a request. No Agent service, producer, poller, timer or hook
+is running, and both database Node rows remain pending.
