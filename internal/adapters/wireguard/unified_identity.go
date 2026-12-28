@@ -2,6 +2,7 @@ package wireguard
 
 import (
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -48,6 +49,79 @@ type LegacyAccountingRecord struct {
 	InputTotalBytes  uint64
 	OutputTotalBytes uint64
 	EventTime        int64
+}
+
+// LegacyAccountingSourceEvent is the read-only projection of one row from
+// ovl_vpn_accounting_events. Its SessionKey is peer-scoped, not generation-
+// scoped. A producer must resolve it against history before mapping.
+type LegacyAccountingSourceEvent struct {
+	PeerAccountingKey string
+	UserID            uint64
+	Server            string
+	EventKey          string
+	Username          string
+	EventType         string
+	InputTotalBytes   uint64
+	OutputTotalBytes  uint64
+	EventTime         int64
+}
+
+// LegacySessionCandidate is a row from ovl_vpn_sessions joined to the peer
+// identity. The public key is the value stored in external_session_id.
+type LegacySessionCandidate struct {
+	SessionKey string
+	UserID     uint64
+	Server     string
+	PublicKey  string
+	StartedAt  int64
+	LastUpdate int64
+}
+
+var ErrWireGuardGenerationUnmatched = errors.New("WireGuard accounting event has no matching session generation")
+var ErrWireGuardGenerationAmbiguous = errors.New("WireGuard accounting event matches multiple session generations")
+
+// ResolveLegacySessionGeneration binds a peer-scoped accounting row to one
+// and only one persisted generation row. It validates the legacy peer key,
+// user/server/public-key relation and event-time interval. Zero or multiple
+// matches fail closed; callers must quarantine rather than guess.
+func ResolveLegacySessionGeneration(event LegacyAccountingSourceEvent, candidates []LegacySessionCandidate) (LegacyAccountingRecord, error) {
+	if event.UserID == 0 || !regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`).MatchString(event.Server) ||
+		!stableSourceEventPattern.MatchString(event.EventKey) || event.EventTime < 1 ||
+		strings.TrimSpace(event.Username) == "" || len(event.Username) > 128 ||
+		event.EventType != "Interim-Update" {
+		return LegacyAccountingRecord{}, ErrInvalidUnifiedWireGuardIdentity
+	}
+
+	var matched *LegacySessionCandidate
+	for i := range candidates {
+		c := &candidates[i]
+		if c.UserID != event.UserID || c.Server != event.Server || c.StartedAt < 1 ||
+			c.LastUpdate < c.StartedAt || event.EventTime < c.StartedAt || event.EventTime > c.LastUpdate {
+			continue
+		}
+		if len(c.PublicKey) != 44 || !regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`).MatchString(c.PublicKey) {
+			continue
+		}
+		sum := sha256.Sum256([]byte(c.PublicKey))
+		peerKey := "wireguard:" + c.Server + ":" + hex.EncodeToString(sum[:])
+		if event.PeerAccountingKey != peerKey || !persistedSessionKeyPattern.MatchString(c.SessionKey) ||
+			!strings.HasPrefix(c.SessionKey, "wireguard:"+c.Server+":") {
+			continue
+		}
+		if matched != nil {
+			return LegacyAccountingRecord{}, ErrWireGuardGenerationAmbiguous
+		}
+		matched = c
+	}
+	if matched == nil {
+		return LegacyAccountingRecord{}, ErrWireGuardGenerationUnmatched
+	}
+	return LegacyAccountingRecord{
+		SessionKey: matched.SessionKey, EventKey: event.EventKey,
+		Username: event.Username, EventType: event.EventType,
+		InputTotalBytes: event.InputTotalBytes, OutputTotalBytes: event.OutputTotalBytes,
+		EventTime: event.EventTime,
+	}, nil
 }
 
 // ToUnifiedEventFromLegacyRecord converts one joined legacy accounting row
