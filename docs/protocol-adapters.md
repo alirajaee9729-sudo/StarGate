@@ -117,21 +117,37 @@ reconnect after a stale/stopped period creates a new history row, while
 handshake rekeys during a continuously active period do not split the row.
 The persisted session key, not the public key or handshake timestamp alone,
 is the suitable generation input for a future shadow adapter. A pure
-`wireguard.ToUnifiedIdentity` converter now requires that 64-character
-persisted session key and a stable source event key. It derives UUIDv5 session
-and event IDs scoped by immutable node UUID; the event ID is additionally
-scoped by the persisted generation key. This means the same counter snapshot
+`wireguard.ToUnifiedIdentity` converter now requires the exact persisted
+opaque session-key string (up to 128 safe characters, including the legacy
+`wireguard:<server>:<sha256>` form) and a stable source event key. It derives
+UUIDv5 session and event IDs scoped by immutable node UUID; the event ID is
+additionally scoped by the persisted generation key. This means the same counter snapshot
 can be retried idempotently, while a later connection generation cannot
 collide with the previous generation even if the peer and counters repeat.
 
-The current legacy poller records an accounting event key from the stable peer
-accounting identity and cumulative RX/TX counters, and stores the selected
-continuous-period `session_key` in `ovl_vpn_sessions`. A future shadow producer
-may pass that durable event key as `SourceEventID` and the persisted
-`ovl_vpn_sessions.session_key` as the generation key. It must read the stored
-session row; it must not regenerate the key from the current poll time or
-handshake. The converter rejects missing or malformed persisted identity.
+The current legacy poller writes a peer-level key into
+`ovl_vpn_accounting_events.session_key`; this key is intentionally stable
+across reconnects and MUST NOT be mistaken for a connection-generation ID.
+The poller separately stores the generation-specific key in
+`ovl_vpn_sessions.session_key`. A future shadow producer must join each
+`ovl_vpn_accounting_events` row to the correct peer and generation row, then
+pass `ovl_vpn_sessions.session_key` as the generation key and
+`ovl_vpn_accounting_events.event_key` as `SourceEventID`. The generation match
+must use the peer public key/server plus the accounting event's event time
+within the session row's start/last-update interval; ambiguous or missing
+matches must be rejected, never guessed. It must not regenerate the session
+key from the current poll time or handshake. `ToUnifiedEventFromLegacyRecord`
+now performs the pure row-to-event mapping, uses cumulative total counters
+(not per-poll deltas), and accepts only the existing `Interim-Update` lifecycle.
+It does not invent Start/Stop events. The converter rejects missing or
+malformed persisted identity.
 The adapter remains pure and is not connected to the poller or live path.
+A compatibility audit found that the earlier converter incorrectly required
+a bare 64-character hexadecimal session key, while the actual legacy poller
+persists `wireguard:<server>:<sha256>`. The converter and tests now preserve
+that exact opaque string (case-sensitive) and validate its exact legacy shape
+and the unified shadow column's 128-character external-session limit. No live
+poller or DB schema was changed.
 
 ## Node mapping
 
