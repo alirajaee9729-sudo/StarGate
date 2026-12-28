@@ -163,3 +163,20 @@ nodes. Running `drain-unified` against each strict config and empty spool
 returned `ok=true, acknowledged=0`; this is a local CLI/config/key/spool test
 and does not issue a request. No Agent service, producer, poller, timer or hook
 is running, and both database Node rows remain pending.
+
+### Signed health challenge contract (implemented, not routed)
+
+`internal/nodeenrollment/challenge.go` defines a short-lived (default 60 s,
+maximum 120 s) challenge bound to exact Node UUID and Server UUID. The server
+nonce is 24 cryptographically random bytes encoded with Raw URL Base64.
+`VerifyHealthResponse` validates challenge lifetime, identity and nonce
+binding, canonical JSON response bytes, bounded/canonical capability values,
+and the Ed25519 signature using the existing `nodeauth` signing envelope.
+
+This package-level verifier is deliberately not wired to an HTTP route and
+cannot activate a Node. A production handler must load the issued challenge
+from trusted server-side state and atomically claim its nonce using shared
+Redis `SET NX` (or an equivalent transactional store) before accepting the
+response. A signature check alone is not replay protection. Activation remains
+a separate operator-gated operation and pending Nodes cannot send unified
+session events.
