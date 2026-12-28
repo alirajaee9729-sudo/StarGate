@@ -45,6 +45,28 @@ func TestReadStatusV3FileRetriesIncompleteSnapshot(t *testing.T) {
 	}
 }
 
+func TestReadStatusV3FileRetriesLongTruncateWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "server.status")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Model a longer truncate/rewrite window: the complete snapshot appears
+	// after the first retry interval. The default CLI policy must tolerate it.
+	timer := time.AfterFunc(1500*time.Millisecond, func() {
+		_ = os.WriteFile(path, []byte(statusV3Fixture), 0600)
+	})
+	defer timer.Stop()
+
+	snapshot, err := ReadStatusV3File(path, 10, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Clients) != 2 {
+		t.Fatalf("expected complete snapshot after long retry window, got %d clients", len(snapshot.Clients))
+	}
+}
+
 func TestReadStatusV3FileFailsClosedAfterBoundedRetries(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.status")
 	if err := os.WriteFile(path, []byte("incomplete"), 0600); err != nil {
