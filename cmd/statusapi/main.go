@@ -13,6 +13,7 @@ import (
 	"ovl-rebuilt-api/internal/accounting"
 	"ovl-rebuilt-api/internal/allowlist"
 	"ovl-rebuilt-api/internal/appconfig"
+	"ovl-rebuilt-api/internal/nodeenrollment"
 	"ovl-rebuilt-api/internal/protocol"
 	"ovl-rebuilt-api/internal/shadowapi"
 	"ovl-rebuilt-api/internal/statusapi"
@@ -118,7 +119,8 @@ func main() {
 		Nonces: unifiedshadowapi.RedisNonceStore{Client: rdb},
 		Store:  unifiedsession.Store{DB: db},
 	}
-	router := statusapi.Router{Allowlist: store, ShadowHandler: shadowHandler, UnifiedShadowHandler: unifiedShadowHandler, Handlers: map[string]statusapi.OperationHandler{
+	healthHandler := nodeenrollment.HealthHandler{Nodes: nodeenrollment.SQLHealthNodeLookup{DB: db}, Store: nodeenrollment.RedisChallengeStore{Client: rdb}}
+	router := statusapi.Router{Allowlist: store, ShadowHandler: shadowHandler, UnifiedShadowHandler: unifiedShadowHandler, NodeHealthHandler: healthHandler, Handlers: map[string]statusapi.OperationHandler{
 		protocol.OperationUpClient:       operationHandler{connect: connect, kind: protocol.OperationUpClient},
 		protocol.OperationUpClientRadius: operationHandler{connect: connect, kind: protocol.OperationUpClientRadius},
 		protocol.OperationDownClient:     operationHandler{disconnect: disconnect, kind: protocol.OperationDownClient},
