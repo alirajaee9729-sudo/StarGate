@@ -158,3 +158,22 @@ TTL. Status API and Apache are active after controlled restart/reload.
 Safety: no Node Agent service, poller, producer, VPN hook or VPN daemon was
 started/restarted. No persistent GER1/GER2 files were changed; `/root/5vpl.sh`
 was inspected and its hash remained unchanged. Both DB nodes remain pending.
+
+## Node Agent signed health-check client
+
+Added `internal/nodeagent/health.go` and `health_test.go`, plus the
+`ovl-node-agent health-check` CLI command. The client uses the configured
+OpenGate HTTPS host and existing CA/private key, requests a node-bound
+challenge, verifies UUID/lifetime binding, signs canonical HealthResponse JSON
+with Ed25519, and checks the observation-only acknowledgement and UUID pair.
+TLS integration test validates the complete challenge/response round-trip and
+server-side signature verification. Duplicate/unsupported capability values
+are rejected. `go test -race ./...`, `go vet ./...`, and both Agent/Status API
+builds passed.
+
+Installer `/root/5vpl.sh` on GER1 was backed up and updated to version 1.0.14.
+It can install a matching `ovl-node-agent-linux-amd64` bundle placed beside the
+script, preserves an existing binary, prints the manual health-check command,
+and deliberately does not enable/start an Agent service. `bash -n` passed.
+No Agent binary was replaced on GER1/GER2 and no health-check was run there in
+this step; the binary distribution is a separate controlled deployment step.
