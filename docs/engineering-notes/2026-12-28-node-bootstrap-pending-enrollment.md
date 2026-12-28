@@ -45,8 +45,11 @@ no private TLS key was accessed or copied.
 
 ## Current limitations and safety
 
-- Node Agent binary is not installed on either GER; no systemd Agent unit,
-  producer, polling timer, or protocol hook was installed or started.
+- Node Agent binary is installed at `/usr/local/sbin/ovl-node-agent` on both
+  GER nodes, root:root mode 0750, SHA-256
+  `c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587`.
+  No Agent systemd unit/process, producer, polling timer or protocol hook was
+  installed or started.
 - Node rows remain pending; signed events are rejected until separate
   activation. No activation endpoint exists.
 - No WireGuard or OpenVPN service was restarted or reconfigured.
@@ -64,6 +67,11 @@ no private TLS key was accessed or copied.
   it exits blocked as intended.
 - The sidecar route returns 401 for unsigned test POSTs, proving routing and
   signature gate without a successful ingestion.
+- The installed Agent on each GER loaded its strict config and local private
+  key, then sent a synthetic signed `send-unified` probe. Both received HTTP
+  401 because their Node records are pending. This verifies TLS, signing and
+  the pending-node gate; no event was accepted or written.
+- Both spool directories remain empty; no Agent process or service exists.
 
 ## Node Agent binary staged and installed (same day)
 
