@@ -230,3 +230,28 @@ the test endpoint records the first event as committed and closes the
 connection before returning an acknowledgement. The retry sends the same
 event identity; the endpoint returns a duplicate shadow acknowledgement, and
 the spool removes the event only after that second response is validated.
+
+### WireGuard generation resolver and live-data audit
+
+The producer must not join the peer-level accounting ledger to a generation
+using only username, server, or public key. `ResolveLegacySessionGeneration`
+now accepts the source event plus candidate session-history rows and requires
+all of the following: exact peer accounting key derived from the candidate
+public key, matching user ID and server, a valid persisted generation key,
+and `started_at <= event_time <= last_update`. Exactly one candidate is
+required. Zero candidates return `ErrWireGuardGenerationUnmatched`; multiple
+candidates return `ErrWireGuardGenerationAmbiguous`. Both conditions are
+fail-closed and must be quarantined by a future producer.
+
+A read-only aggregate audit was run against the current OpenGate legacy
+accounting/session tables. It found 2,126 GER1 and 8,228 GER2 WireGuard
+Interim-Update ledger rows. Using the peer-key hash plus generation time
+interval, only 7 GER1 and 1,117 GER2 rows had exactly one candidate; 1,529
+GER1 and 1,865 GER2 had no candidate; 590 GER1 and 5,246 GER2 had multiple
+candidates. This proves that a naive historical backfill or a producer that
+chooses the latest/nearest row would silently misattribute sessions. The
+producer is therefore not connected or deployed. A forward-only source
+capture mechanism that persists the exact generation key alongside each
+accounting event is required before safe ingestion can begin. No legacy rows,
+DB schema, PHP poller, Redis state, or live authentication/accounting path
+were modified during this audit.
