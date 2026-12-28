@@ -1,6 +1,7 @@
 package nodeenrollment
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/json"
@@ -84,5 +85,62 @@ func TestNewChallengeRejectsInvalidTTLAndBindsIdentity(t *testing.T) {
 	}
 	if ch.NodeUUID != nodeID || ch.ServerUUID != serverID || ch.ExpiresAt-ch.IssuedAt != int64(DefaultChallengeTTL/time.Second) {
 		t.Fatalf("unexpected challenge: %+v", ch)
+	}
+}
+
+type memoryChallengeStore struct {
+	values   map[string]Challenge
+	consumed map[string]bool
+}
+
+func (m *memoryChallengeStore) Issue(_ context.Context, ch Challenge, _ time.Duration) (bool, error) {
+	if m.values == nil {
+		m.values = map[string]Challenge{}
+	}
+	if _, ok := m.values[ch.Nonce]; ok {
+		return false, nil
+	}
+	m.values[ch.Nonce] = ch
+	return true, nil
+}
+func (m *memoryChallengeStore) Load(_ context.Context, nonce string) (Challenge, bool, error) {
+	ch, ok := m.values[nonce]
+	return ch, ok, nil
+}
+func (m *memoryChallengeStore) Consume(_ context.Context, ch Challenge) (bool, error) {
+	if m.consumed == nil {
+		m.consumed = map[string]bool{}
+	}
+	v, ok := m.values[ch.Nonce]
+	if !ok || v != ch || m.consumed[ch.Nonce] {
+		return false, nil
+	}
+	m.consumed[ch.Nonce] = true
+	delete(m.values, ch.Nonce)
+	return true, nil
+}
+
+func TestMemoryChallengeStoreConsumesExactlyOnce(t *testing.T) {
+	now := time.Unix(1_798_450_000, 0)
+	ch, err := NewChallenge(nodeID, serverID, now, DefaultChallengeTTL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := &memoryChallengeStore{}
+	ok, err := store.Issue(context.Background(), ch, DefaultChallengeTTL)
+	if err != nil || !ok {
+		t.Fatalf("issue: %v %v", ok, err)
+	}
+	loaded, ok, err := store.Load(context.Background(), ch.Nonce)
+	if err != nil || !ok || loaded != ch {
+		t.Fatalf("load: %v %v", ok, err)
+	}
+	ok, err = store.Consume(context.Background(), ch)
+	if err != nil || !ok {
+		t.Fatalf("first consume: %v %v", ok, err)
+	}
+	ok, err = store.Consume(context.Background(), ch)
+	if err != nil || ok {
+		t.Fatalf("replay consume unexpectedly succeeded: %v %v", ok, err)
 	}
 }
