@@ -32,6 +32,8 @@ func main() {
 		spoolSendUnified(os.Args[2:])
 	case "drain-unified":
 		drainUnified(os.Args[2:])
+	case "health-check":
+		healthCheck(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -44,6 +46,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent send-unified --config /etc/ovl-unified-node-agent.json < event.json")
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent spool-send-unified --config /etc/ovl-unified-node-agent.json --spool-dir /var/lib/ovl-node-agent/spool < event.json")
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent drain-unified --config /etc/ovl-unified-node-agent.json --spool-dir /var/lib/ovl-node-agent/spool")
+	fmt.Fprintln(os.Stderr, "       ovl-node-agent health-check --config /etc/ovl-unified-node-agent.json --capabilities wireguard,openvpn")
 }
 
 func keygen(args []string) {
@@ -220,6 +223,39 @@ func sendUnified(args []string) {
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		fmt.Fprintln(os.Stderr, "response output failed")
+		os.Exit(1)
+	}
+}
+
+func healthCheck(args []string) {
+	fs := flag.NewFlagSet("health-check", flag.ExitOnError)
+	configPath := fs.String("config", "", "unified node agent JSON config")
+	capabilityList := fs.String("capabilities", "openvpn,wireguard,ocserv,l2tp,ikev2", "comma-separated supported protocol capabilities")
+	_ = fs.Parse(args)
+	if *configPath == "" {
+		fmt.Fprintln(os.Stderr, "config path is required")
+		os.Exit(2)
+	}
+	cfg, err := nodeagent.LoadUnifiedConfig(*configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "unified configuration invalid")
+		os.Exit(1)
+	}
+	var capabilities []string
+	for _, value := range bytes.Split([]byte(*capabilityList), []byte(",")) {
+		if v := string(bytes.TrimSpace(value)); v != "" {
+			capabilities = append(capabilities, v)
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	result, err := nodeagent.CheckHealth(ctx, cfg, capabilities)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "health challenge failed:", err)
+		os.Exit(1)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		fmt.Fprintln(os.Stderr, "health response output failed")
 		os.Exit(1)
 	}
 }
