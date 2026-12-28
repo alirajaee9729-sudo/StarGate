@@ -119,3 +119,16 @@ accepting or persisting an event. No protocol producer, timer, or agent service
 was started. The next gate is to install the Node Agent binary, validate its
 config/key loading, and perform a separately approved activation after the
 signed challenge/replay and node-health checks are in place.
+
+
+## Node Agent binary installation (2026-12-28)
+
+The same built binary was transferred to GER1 and GER2 with one-time Termalin
+file-transfer links. Both destination SHA-256 values match the OpenGate build:
+`c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587`.
+It is installed at `/usr/local/sbin/ovl-node-agent` as root:root mode 0750.
+A no-event `drain-unified` invocation using each staged config returned
+`ok=true, acknowledged=0`; no network delivery took place because both spools
+are empty. No systemd unit or Agent process is running. Both Node rows remain
+pending and no producer or poller is enabled. The next gate is signed health
+challenge/replay validation and controlled activation.
