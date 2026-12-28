@@ -307,3 +307,13 @@ route is restricted to the GER1/GER2 public source addresses. TLS-verified
 unsigned POSTs from both nodes return 401, confirming route and signature
 checks without event ingestion. The WireGuard preflight remains blocked until
 both pending Nodes are separately activated after signed health/replay checks.
+
+
+The Node Agent binary is now installed on both GER1 and GER2 at
+`/usr/local/sbin/ovl-node-agent` (root:root, mode 0750). The identical build
+hash is `c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587`.
+A signed synthetic Unified event probe from each node reached the endpoint and
+was rejected with HTTP 401 while the Node remained pending. This confirms
+TLS, local key loading, request signing and the pending-node gate. No Agent
+service/process or protocol producer was started, no spool item was created,
+and no accounting event was accepted.
