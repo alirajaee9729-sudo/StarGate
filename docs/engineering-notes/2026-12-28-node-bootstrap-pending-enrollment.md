@@ -120,3 +120,19 @@ loading, spool opening and empty-queue handling without making an HTTP request
 or sending any event. Spool directories remained empty. No systemd Agent unit,
 producer, poller, timer or hook was installed or started. Both Nodes remain
 pending. VPN service status was unchanged by this work.
+
+## Signed health challenge verifier (contract-only)
+
+Added `internal/nodeenrollment/challenge.go` and tests. The verifier creates
+short-lived node/server-bound challenges and checks a canonical Ed25519-signed
+health response, exact nonce and UUID binding, expiry, supported capabilities,
+and tamper rejection. `go test -race ./internal/nodeenrollment ./internal/nodeauth`
+and `go vet` for both packages passed.
+
+Safety boundary: this is a package-level verification contract only. It is not
+registered on any HTTP mux, does not claim nonces in Redis, does not change
+`ovl_nodes.status`, and does not activate or start either Node Agent. Before
+production use, add server-side challenge persistence, atomic one-time nonce
+claim, a dedicated health endpoint, rate limits, audit records, and a distinct
+operator-approved activation path. Existing unified event endpoint remains
+pending-only because both Nodes are still pending.
