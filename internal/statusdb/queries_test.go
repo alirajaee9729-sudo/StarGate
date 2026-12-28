@@ -11,8 +11,8 @@ func TestRecoveredQueries(t *testing.T) {
 		query    string
 		wantArgs int
 	}{
-		{"count", CountUsageByProfileAndServer, 2},
-		{"update", UpdateUsage, 6},
+		{"count", CountUsageByProfileAndServer, 4},
+		{"update", UpdateUsage, 8},
 		{"insert_usage", InsertUsage, 8},
 		{"insert_state_connect", InsertStateConnect, 8},
 	}
