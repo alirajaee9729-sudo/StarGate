@@ -177,3 +177,28 @@ script, preserves an existing binary, prints the manual health-check command,
 and deliberately does not enable/start an Agent service. `bash -n` passed.
 No Agent binary was replaced on GER1/GER2 and no health-check was run there in
 this step; the binary distribution is a separate controlled deployment step.
+
+## Controlled GER1/GER2 Agent binary rollout and live health proof
+
+Built a stripped static Linux/amd64 Node Agent (`CGO_ENABLED=0`, `-trimpath`,
+`-ldflags '-s -w'`) with SHA256:
+`7073bbb9c1853cb9d56dd133e4e00628d9e587b464896dda8461e023522f0214`.
+The binary was transferred to GER1 and GER2, hash-verified before installation,
+and installed at `/usr/local/sbin/ovl-node-agent`. A copy was also staged at
+`/root/ovl-node-agent-linux-amd64` on each server for the optional 5vpl bundle
+hook. The previous binary was backed up under
+`/var/backups/ovl-node-agent-pre-health-20261228T115635Z` on each node.
+
+Ran the one-shot signed health check on both nodes using their existing
+`/etc/ovl/unified-node-agent.json` and the registered capability `wireguard`.
+Both returned `ok=true`, `observation_only=true`, and the exact expected
+Node UUID and Server UUID. The OpenGate registry was re-read afterward:
+both Nodes remain `pending` and capabilities remain `['wireguard']`.
+
+Safety verification: no Node Agent systemd service exists or was started;
+no VPN service was restarted; existing VPN daemons remain active. No producer,
+spool drain, auth, quota or RADIUS path was started or modified. GER1
+`/root/5vpl.sh` remains v1.0.14 with SHA256
+`83feb700eacc3ca422ec1c916e0de8973c91415184b916d6f1038e8bde5acd26`.
+The matching binary is staged beside it so a later installer run can install
+that exact version. GER2 has no `/root/5vpl.sh` and was not modified for it.
