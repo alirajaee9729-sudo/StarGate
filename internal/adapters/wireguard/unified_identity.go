@@ -51,6 +51,37 @@ type LegacyAccountingRecord struct {
 	EventTime        int64
 }
 
+// ShadowGenerationAssociation is a row from
+// ovl_wireguard_shadow_generation_events. Unlike the legacy accounting row,
+// it already carries the exact generation-specific session key and a
+// generation-scoped source event ID captured inside the legacy transaction.
+type ShadowGenerationAssociation struct {
+	GenerationSessionKey string
+	SourceEventID        string
+	Username             string
+	EventType            string
+	InputTotalBytes      uint64
+	OutputTotalBytes     uint64
+	EventTime            int64
+}
+
+// ToUnifiedEventFromShadowAssociation maps only the forward-only association
+// captured at accounting time. It does not resolve or infer a generation.
+func ToUnifiedEventFromShadowAssociation(nodeUUID string, record ShadowGenerationAssociation) (UnifiedEvent, error) {
+	if record.EventType != "Interim-Update" {
+		return UnifiedEvent{}, ErrInvalidUnifiedWireGuardIdentity
+	}
+	return ToUnifiedEventFromLegacyRecord(nodeUUID, LegacyAccountingRecord{
+		SessionKey:       record.GenerationSessionKey,
+		EventKey:         record.SourceEventID,
+		Username:         record.Username,
+		EventType:        record.EventType,
+		InputTotalBytes:  record.InputTotalBytes,
+		OutputTotalBytes: record.OutputTotalBytes,
+		EventTime:        record.EventTime,
+	})
+}
+
 // LegacyAccountingSourceEvent is the read-only projection of one row from
 // ovl_vpn_accounting_events. Its SessionKey is peer-scoped, not generation-
 // scoped. A producer must resolve it against history before mapping.
