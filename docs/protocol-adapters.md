@@ -269,3 +269,14 @@ The mapping is forward-only: no historical ambiguous events were backfilled.
 `wireguard.ToUnifiedEventFromShadowAssociation` consumes this exact captured
 association and does not infer a generation. The producer remains disconnected
 until node identity/enrollment and server mapping are ready.
+
+### WireGuard Producer identity gate
+
+`bin/ovl-wireguard-shadow-producer-preflight.php` is a read-only prerequisite
+check. It requires exactly one active server-registry mapping and exactly one
+active enrolled node for every server with forward-only association rows. It
+never exports or sends events. Current OpenGate state: GER2 has one association
+but zero enrolled nodes; GER1 has no forward association yet. The registry has
+two active `ger1` rows with different UUIDs, so GER1 identity requires explicit
+resolution. The producer remains disabled until these mappings are resolved
+and node enrollment is separately approved.
