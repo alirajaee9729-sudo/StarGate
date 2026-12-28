@@ -17,13 +17,13 @@ import (
 var nodeSlugPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,62}$")
 
 type summary struct {
-	Mode            string "json:\"mode\""
-	Protocol        string "json:\"protocol\""
-	NodeUUID        string "json:\"node_uuid\""
-	SnapshotTime    int64  "json:\"snapshot_time\""
-	ObservedClients int    "json:\"observed_clients\""
-	MappedInterim   int    "json:\"mapped_interim\""
-	Delivery        bool   "json:\"delivery\""
+	Mode            string `json:"mode"`
+	Protocol        string `json:"protocol"`
+	NodeUUID        string `json:"node_uuid"`
+	SnapshotTime    int64  `json:"snapshot_time"`
+	ObservedClients int    `json:"observed_clients"`
+	MappedInterim   int    `json:"mapped_interim"`
+	Delivery        bool   `json:"delivery"`
 }
 
 func main() {
@@ -44,8 +44,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	statusFile := fs.String("status-file", "/var/log/openvpn/status.log", "OpenVPN status-version 3 file")
 	procRoot := fs.String("proc-root", "/proc", "Linux procfs root")
 	pid := fs.Int("pid", 0, "OpenVPN daemon PID (required)")
-	attempts := fs.Int("attempts", 5, "bounded status read attempts (1..10)")
-	retryDelay := fs.Duration("retry-delay", 200*time.Millisecond, "delay between status read attempts (0..1s)")
+	attempts := fs.Int("attempts", 10, "bounded status read attempts (1..10; default observation window is 9s)")
+	retryDelay := fs.Duration("retry-delay", time.Second, "delay between status read attempts (0..1s; default observation window is 9s)")
 	maxClients := fs.Int("max-clients", 10000, "maximum clients accepted from one snapshot (1..10000)")
 	if err := fs.Parse(args); err != nil {
 		return err
