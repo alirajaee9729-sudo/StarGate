@@ -211,3 +211,21 @@ No files, services, hooks, VPN configuration, or `/root/5vpl.sh` were changed
 on GER1 or GER2. Their Node Agent binaries remain installed but their Agent
 services remain stopped. Enrollment is still pending-only; operator activation
 and signed Node-side response implementation remain separate gates.
+
+### Node Agent signed health-check client
+
+The Node Agent now provides `health-check --config ... --capabilities ...`.
+It derives the two health routes from the configured HTTPS OpenGate endpoint,
+requests a challenge for its configured Node UUID, validates the challenge's
+Node binding and lifetime, builds a deterministic `HealthResponse`, signs the
+canonical response JSON using the existing Ed25519 private key, and submits
+the signed response. It validates the observation-only acknowledgement and
+exact Node/Server UUID pair. The HTTP client retains CA verification and
+refuses redirects; private key file permission checks remain enforced.
+
+This is a one-shot command, not a daemon or timer. It does not activate the
+Node, start accounting producers, drain the unified spool, or change any VPN
+service. Integration tests exercise a TLS challenge round-trip and signature
+verification, plus rejection of invalid capabilities. A production rollout
+must distribute the matching Agent binary and invoke the command manually
+while the node remains pending; activation remains a separate operator gate.
