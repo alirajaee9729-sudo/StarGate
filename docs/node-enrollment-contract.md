@@ -180,3 +180,34 @@ Redis `SET NX` (or an equivalent transactional store) before accepting the
 response. A signature check alone is not replay protection. Activation remains
 a separate operator-gated operation and pending Nodes cannot send unified
 session events.
+
+### Live pending-only health endpoints and replay gate
+
+The Go status API now exposes two POST-only routes:
+
+- `/internal/node/health/challenge`: checks the Node is `pending`, its mapped
+  server is `active`, and the TLS-proxied peer address matches the exact
+  per-node source CIDR; issues a 60-second, random node/server-bound challenge.
+- `/internal/node/health/response`: checks the same source and pending state,
+  verifies the response against the registered Ed25519 public key, checks
+  capability values are a subset of the node's registered capabilities, and
+  atomically consumes the stored challenge.
+
+Redis stores the complete challenge under a nonce-scoped key with a 60-second
+TTL. Consumption uses a Lua compare-and-delete operation, so concurrent
+replays cannot both succeed. A signature failure does not consume the nonce;
+a successful response consumes it once. These routes only return an
+`observation_only` health acknowledgement. They do not update node status,
+create an active enrollment, or permit unified event ingestion while the node
+remains pending.
+
+The Apache TLS vhost proxies both exact routes to the existing Go status API
+and restricts them to the two enrolled GER public source addresses. The route
+was tested from GER1 and GER2; both received challenges bound to their own
+Node UUID and Server UUID with a 60-second TTL. Redis compare-and-delete was
+exercised: first claim returned 1 and second claim returned 0.
+
+No files, services, hooks, VPN configuration, or `/root/5vpl.sh` were changed
+on GER1 or GER2. Their Node Agent binaries remain installed but their Agent
+services remain stopped. Enrollment is still pending-only; operator activation
+and signed Node-side response implementation remain separate gates.
