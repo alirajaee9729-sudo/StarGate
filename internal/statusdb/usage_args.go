@@ -28,7 +28,7 @@ func InsertUsageArgs(v UsageRecord) []any {
 
 // UpdateUsageArgs preserves the six-argument order at the legacy UPDATE.
 func UpdateUsageArgs(v UsageRecord) []any {
-	return []any{v.BR, v.BS, UsageTotal(v.BR, v.BS), v.DateUpdate, v.ProfileName, v.Server}
+	return []any{v.BR, v.BS, UsageTotal(v.BR, v.BS), v.DateUpdate, v.ProfileName, v.Server, v.CustomerID, LegacyUsageType}
 }
 
 // StateDisconnectArgs preserves the state_connect INSERT argument order, including both connection timestamps.
