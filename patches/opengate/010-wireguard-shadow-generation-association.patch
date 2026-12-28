@@ -1,0 +1,29 @@
+--- a/var/www/ovs/internal-api/wg-api.php
++++ b/var/www/ovs/internal-api/wg-api.php
+@@ -213,6 +213,27 @@
+                         total_input_bytes=total_input_bytes+?, total_output_bytes=total_output_bytes+?, status=? WHERE session_key=?");
+                     $su->execute([$now,$stopTime,$rx,$tx,$isNewEvent ? $deltaRx : 0,$isNewEvent ? $deltaTx : 0,$status,$sessionKey]);
+                 }
++
++                // Shadow-only generation association. Keep this in the same
++                // InnoDB transaction as the peer ledger and session history so
++                // the exact persisted generation cannot be guessed later.
++                // The legacy event_key remains peer-scoped and unchanged; the
++                // shadow source ID is generation-scoped to distinguish reconnects.
++                $totals = $pdo->prepare("SELECT total_input_bytes,total_output_bytes
++                    FROM ovl_vpn_sessions WHERE session_key=? LIMIT 1");
++                $totals->execute([$sessionKey]);
++                $sessionTotals = $totals->fetch(PDO::FETCH_ASSOC);
++                if (!$sessionTotals) {
++                    throw new RuntimeException('WireGuard session totals missing after session update');
++                }
++                $shadowSourceEventId = hash('sha256', 'ovl-wireguard-shadow-v1|' . $sessionKey . '|' . $eventKey);
++                $shadow = $pdo->prepare("INSERT IGNORE INTO ovl_wireguard_shadow_generation_events
++                    (source_event_id,legacy_event_key,generation_session_key,user_id,profile_name,server,event_type,
++                     input_total_bytes,output_total_bytes,event_time)
++                    VALUES (?,?,?,?,?,?, 'Interim-Update',?,?,?)");
++                $shadow->execute([$shadowSourceEventId,$eventKey,$sessionKey,(int)$peer['user_id'],
++                    $peer['profile_name'],$server,(int)$sessionTotals['total_input_bytes'],
++                    (int)$sessionTotals['total_output_bytes'],$now]);
+             }
+             $pdo->commit();
