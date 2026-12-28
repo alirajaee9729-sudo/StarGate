@@ -64,3 +64,32 @@ no private TLS key was accessed or copied.
   it exits blocked as intended.
 - The sidecar route returns 401 for unsigned test POSTs, proving routing and
   signature gate without a successful ingestion.
+
+## Node Agent binary staged and installed (same day)
+
+The initial attempt to move the binary using SFTP base64 timed out. A
+short-lived, one-use Termalin upload link was then created for each GER. The
+binary was streamed directly from OpenGate to each GER via the Termalin
+transfer service; both transfers reported `done`, 5,029,888 bytes and the
+same SHA-256:
+
+`c0a5b72c19fb4216f18a4e3bd10bdcde15b89270f4d6bb487529534e19252587`
+
+The file was verified on each GER using `sha256sum -c`, then installed as
+`/usr/local/sbin/ovl-node-agent`, root:root mode 0750. Running the CLI's
+`drain-unified` command against each node's strict config and empty spool
+returned `{"ok":true,"acknowledged":0}`. This validates CLI startup, config
+parsing and spool initialization without sending a network event or loading a
+protocol producer. The private key files were independently verified earlier
+against their corresponding public keys and remain mode 0600.
+
+No systemd unit or running Agent process exists on either GER. No producer,
+poller, timer, VPN hook, RADIUS/accounting path, or live authentication/quota
+logic was installed or changed. Both spools contain zero event JSON files.
+
+The CLI help banner uses a legacy sample config path, but the explicit
+`--config /etc/ovl/unified-node-agent.json` invocation is accepted and passed
+successfully. Do not copy the help banner's sample path over the staged config.
+
+Next gate: implement and test signed health challenge/nonce replay validation
+and a narrowly scoped node activation path before any signed event delivery.
