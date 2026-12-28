@@ -7,9 +7,10 @@ registry. It is not an enrollment endpoint, is not wired into a production route
 and does not activate nodes. `EnrollPending` is an explicit control-plane helper;
 its only successful state transition is creation of a row with `status='pending'`.
 
-No node agent is installed or enrolled on GER1 or GER2 by this change. Existing
-legacy authentication, quota, RADIUS, Redis, OpenVPN, WireGuard, Cisco, L2TP and
-IKEv2 paths are untouched.
+No Node Agent service or protocol producer is active on GER1 or GER2. Two
+nodes have since been registered in `pending` state for WireGuard-only shadow
+preparation. Existing legacy authentication, quota, RADIUS, Redis, OpenVPN,
+WireGuard, Cisco, L2TP and IKEv2 paths remain untouched.
 
 ## Required identity
 
@@ -58,10 +59,12 @@ infer server identity from a display name or legacy ID alone.
 
 ## Not yet authorized / not implemented
 
-- No node rows are created by this change.
-- No HTTP enrollment or activation route is exposed.
-- No Node Agent is installed, configured, or started on GER1/GER2.
-- No firewall, service, protocol hook, RADIUS, quota, or live authentication
+- No HTTP enrollment or activation route is exposed; pending registration was
+  performed as a separately audited control-plane SQL transaction.
+- No Node Agent binary or service is installed/started on GER1/GER2. Private
+  keys, CA trust file, strict config and empty durable spool directories are
+  staged locally only.
+- No firewall, VPN service, protocol hook, RADIUS, quota, or live authentication
   behavior is changed.
 - The existing signed `/internal/accounting/shadow` handler writes the legacy
   accounting shadow tables; it is not the unified-session event ingestion path.
@@ -93,3 +96,26 @@ key generation or enrollment has yet been performed.
 
 The separate active registry row for GER3 (legacy ID 3) is outside the current
 GER1/GER2 scope and remains untouched.
+
+
+## Completed pending bootstrap (2026-12-28)
+
+| Node | Slug | Node UUID | Server UUID | Source CIDR | Capabilities | Status |
+|---|---|---|---|---|---|---|
+| GER1 | `ger1-node-01` | `da2943b6-e5ac-4a5e-971d-4660849e3ebb` | `33f1d666-023c-11f2-835a-000c291a6f9a` | `185.129.203.147/32` | `wireguard` | `pending` |
+| GER2 | `ger2-node-01` | `efa3fdb3-fa6a-49c0-9a63-4d7686806a51` | `33f1db00-023c-11f2-835a-000c291a6f9a` | `185.129.203.143/32` | `wireguard` | `pending` |
+
+Each local private/public keypair was verified to match; private key file
+permissions are 0600. The public key values are intentionally not copied into
+this repository. `ovl_nodes` contains exactly two pending rows and zero active
+rows. The WireGuard producer preflight correctly remains blocked because it
+requires exactly one active Node per server.
+
+The running live Go Status API remains on port 7080. A separate, isolated
+Unified Shadow sidecar is active on loopback port 7083. Apache's dedicated
+7443 route points to that sidecar. A TLS-verified POST from each GER reached
+the handler and returned 401 for missing signature, confirming routing without
+accepting or persisting an event. No protocol producer, timer, or agent service
+was started. The next gate is to install the Node Agent binary, validate its
+config/key loading, and perform a separately approved activation after the
+signed challenge/replay and node-health checks are in place.
