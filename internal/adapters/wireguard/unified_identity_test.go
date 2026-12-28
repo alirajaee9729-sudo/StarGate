@@ -203,3 +203,28 @@ func TestResolveLegacySessionGenerationRejectsWrongPeerUserServerAndTime(t *test
 		t.Fatalf("wrong peer accounting key accepted: %v", err)
 	}
 }
+
+func TestToUnifiedEventFromShadowAssociationUsesCapturedGeneration(t *testing.T) {
+	record := ShadowGenerationAssociation{
+		GenerationSessionKey: persistedWGSession,
+		SourceEventID:        stableWGEvent,
+		Username:             "alice", EventType: "Interim-Update",
+		InputTotalBytes: 12345, OutputTotalBytes: 67890,
+		EventTime: 1700000999,
+	}
+	event, err := ToUnifiedEventFromShadowAssociation(unifiedTestNode, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.ExternalSessionID != record.GenerationSessionKey || event.EventID == "" ||
+		event.InputBytes != record.InputTotalBytes || event.OutputBytes != record.OutputTotalBytes ||
+		event.EventTime != record.EventTime {
+		t.Fatalf("shadow association not mapped exactly: %+v", event)
+	}
+	if _, err := ToUnifiedEventFromShadowAssociation(unifiedTestNode, ShadowGenerationAssociation{
+		GenerationSessionKey: persistedWGSession, SourceEventID: stableWGEvent,
+		Username: "alice", EventType: "Start", EventTime: 1,
+	}); err == nil {
+		t.Fatal("unexpected lifecycle type accepted")
+	}
+}
