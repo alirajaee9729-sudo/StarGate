@@ -15,7 +15,7 @@ func (s SQLStore) PersistDisconnect(ctx context.Context, v UsageRecord, disconne
 		return errors.New("sql database is nil")
 	}
 	var count int64
-	if err := s.DB.QueryRowContext(ctx, CountUsageByProfileAndServer, v.ProfileName, v.Server).Scan(&count); err != nil {
+	if err := s.DB.QueryRowContext(ctx, CountUsageByProfileAndServer, v.ProfileName, v.Server, customerID, LegacyUsageType).Scan(&count); err != nil {
 		return err
 	}
 	var err error
