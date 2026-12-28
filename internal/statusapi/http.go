@@ -28,6 +28,7 @@ type Router struct {
 	Handlers             map[string]OperationHandler
 	ShadowHandler        http.Handler
 	UnifiedShadowHandler http.Handler
+	NodeHealthHandler    http.Handler
 }
 
 var ErrRouterNotConfigured = errors.New("status router is not configured")
@@ -35,6 +36,16 @@ var ErrRouterNotConfigured = errors.New("status router is not configured")
 func (rt Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// Dedicated node health routes enforce pending-node identity, source CIDR,
+	// Ed25519 and one-time Redis challenge checks in their handler.
+	if r.URL.Path == "/internal/node/health/challenge" || r.URL.Path == "/internal/node/health/response" {
+		if rt.NodeHealthHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		rt.NodeHealthHandler.ServeHTTP(w, r)
 		return
 	}
 	// The signed shadow endpoint applies its own per-node CIDR and Ed25519
