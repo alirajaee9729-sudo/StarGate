@@ -44,22 +44,22 @@ func TestStatusClientIdentitySeparatesDuplicateCNAndDaemonRestart(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := StatusClientIdentity(openVPNTestNode, "boot-uuid:10001", s.Clients[0])
+	a, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", s.Clients[0])
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := StatusClientIdentity(openVPNTestNode, "boot-uuid:10001", s.Clients[1])
+	b, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", s.Clients[1])
 	if err != nil {
 		t.Fatal(err)
 	}
-	restarted, err := StatusClientIdentity(openVPNTestNode, "boot-uuid:20002", s.Clients[0])
+	restarted, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:20002", s.Clients[0])
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.SessionUUID == b.SessionUUID || a.SessionUUID == restarted.SessionUUID {
 		t.Fatal("connection generation identity collision")
 	}
-	retry, err := StatusClientIdentity(openVPNTestNode, "boot-uuid:10001", s.Clients[0])
+	retry, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", s.Clients[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,48 @@ func TestStatusV3RequiresIdentityColumnsEvenWhenNoClients(t *testing.T) {
 
 func TestStatusClientIdentityAllowsZeroClientAndPeerIDs(t *testing.T) {
 	c := StatusClient{ClientID: 0, PeerID: 0, HasClientID: true, HasPeerID: true, ConnectedSinceAt: 1798345200}
-	if _, err := StatusClientIdentity(openVPNTestNode, "boot-uuid:10001", c); err != nil {
+	if _, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", c); err != nil {
 		t.Fatalf("valid zero-valued IDs rejected: %v", err)
+	}
+}
+
+func TestStatusClientIdentitySeparatesReconnectWithReusedOpenVPNIDs(t *testing.T) {
+	c := StatusClient{ClientID: 41, PeerID: 17, HasClientID: true, HasPeerID: true, ConnectedSinceAt: 1798345200}
+	first, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ConnectedSinceAt++
+	reconnected, err := StatusClientIdentity(openVPNTestNode, "123e4567-e89b-42d3-a456-426614174001:10001", c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SessionUUID == reconnected.SessionUUID {
+		t.Fatal("reconnect with reused Client ID/Peer ID shared the previous generation")
+	}
+}
+
+func TestStatusClientIdentityRejectsMalformedDaemonEpoch(t *testing.T) {
+	c := StatusClient{ClientID: 1, PeerID: 1, HasClientID: true, HasPeerID: true, ConnectedSinceAt: 1798345200}
+	for _, epoch := range []string{"", "boot-uuid:100", "123e4567-e89b-42d3-a456-426614174001:0", "123e4567-e89b-42d3-a456-426614174001:010", "123E4567-E89B-42D3-A456-426614174001:10", "123e4567-e89b-42d3-a456-426614174001:10:extra"} {
+		if _, err := StatusClientIdentity(openVPNTestNode, epoch, c); err == nil {
+			t.Fatalf("malformed daemon epoch accepted: %q", epoch)
+		}
+	}
+}
+
+func TestParseStatusV3RejectsDuplicateClientPeerIdentity(t *testing.T) {
+	duplicate := strings.Replace(statusV3Fixture,
+		"198.51.100.11:54322\t10.1.0.11\tfd42::11\t4096\t8192\tSun Dec 27 04:21:00 2026\t1798345260\tduplicate-user\t42\t18",
+		"198.51.100.11:54322\t10.1.0.11\tfd42::11\t4096\t8192\tSun Dec 27 04:21:00 2026\t1798345260\tduplicate-user\t41\t17", 1)
+	if _, err := ParseStatusV3(strings.NewReader(duplicate)); err == nil {
+		t.Fatal("duplicate Client ID/Peer ID pair accepted")
+	}
+}
+
+func TestParseStatusV3RejectsDuplicateHeaderNames(t *testing.T) {
+	duplicate := strings.Replace(statusV3Fixture, "\tPeer ID\tData Channel Cipher", "\tClient ID\tData Channel Cipher", 1)
+	if _, err := ParseStatusV3(strings.NewReader(duplicate)); err == nil {
+		t.Fatal("duplicate status header accepted")
 	}
 }

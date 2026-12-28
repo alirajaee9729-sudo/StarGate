@@ -85,10 +85,11 @@ and `/etc/openvpn/down.sh`. They send only profile name, server label and
 virtual IP on connect; disconnect adds byte counters. Both servers run
 OpenVPN 2.6.19 and have `duplicate-cn` enabled. The active `openvpn@server`
 unit loads `/etc/openvpn/server.conf`; its effective status file is
-`/var/log/openvpn/status.log`, currently traditional status format 1. The
-unit's command line also contains `/run/openvpn/server.status`, but that file
-is not present; the config's status file is the observed live output. No
-`status-version` or management interface directive is configured.
+`/var/log/openvpn/status.log`. GER1 now explicitly uses status format 3 after
+the approved 2026-12-28 migration; GER2 remains on legacy status format 1.
+The unit's command line also contains `/run/openvpn/server.status`, but that
+file is not present; the config's status file is the observed live output.
+No management interface directive is configured.
 
 Status format 1 contains no Client ID or Peer ID, so neither the status file
 nor current hook payload can safely distinguish duplicate-CN connections. The
@@ -96,17 +97,48 @@ new pure `ParseStatusV3` parser accepts only tab-delimited status format 3 and
 requires Client ID, Peer ID, connection start epoch and cumulative counters.
 `StatusClientIdentity` derives a per-connection session key from immutable
 node UUID, OS boot ID, OpenVPN process start ticks, Client ID, Peer ID and
-connection start epoch. This separates duplicate-CN clients and daemon
-restarts. `StatusClientEventID` derives retry-stable event IDs from the
-connection identity, lifecycle type and cumulative counters. The existing
+connection start epoch. The daemon epoch is validated as a canonical lowercase
+Linux boot UUID plus positive decimal `/proc/<pid>/stat` start-time ticks; an
+arbitrary label or wall-clock value is rejected. This separates duplicate-CN
+clients, daemon restarts, and reconnects even if OpenVPN reuses Client ID and
+Peer ID. The parser rejects duplicate header names and duplicate Client ID /
+Peer ID pairs within one snapshot rather than choosing an ambiguous row.
+`StatusClientEventID` derives retry-stable event IDs from the connection
+identity, lifecycle type and cumulative counters. The existing
 `ToUnifiedIdentity` then binds both IDs into the canonical UUIDv5 values.
 
 OpenVPN's official 2.6 manual documents that status format version 2/3 adds
 Client ID and Peer ID; version 3 uses tab delimiters and is preferred for
-unambiguous parsing. Enabling `status-version 3` in the server configuration
-would require a controlled config change and service restart; this stage has
-not changed either GER server. A later producer may consume v3 only after that
-change is separately approved and backed up. No Management interface or
+unambiguous parsing. GER1 was migrated to `status-version 3` on 2026-12-28
+with explicit operator approval, a mode-0600 pre-change backup, and a
+controlled `openvpn@server` restart. The only active config changed was
+`/etc/openvpn/server.conf`; the separate `/etc/openvpn/server/server.conf`
+was not edited. Post-restart checks confirmed an active service, preserved
+TCP listener on port 443, and a v3 status snapshot containing the required
+identity/accounting columns and `END` marker. GER1's earlier apparent empty
+file was caused by observing the file during its periodic truncate/rewrite
+window: repeated metadata-only sampling showed it alternated between zero
+bytes and a complete 227-byte format-1 snapshot before migration. The
+OpenVPN process itself held the file descriptor; no competing writer was
+found. GER2 remains unchanged on legacy format 1 and needs separate approval
+and backup before migration.
+
+Offline tests cover duplicate-CN concurrency, daemon restart, reconnect with
+reused OpenVPN IDs, malformed daemon epochs, duplicate status headers,
+duplicate client/peer identity pairs, retry-stable counter observations,
+read-only snapshot mapping, event identity renewal on later snapshots with
+unchanged counters, and the deliberate absence of inferred Start/Stop. GER1's
+live status structure now matches the v3 parser contract, but the producer is
+still not deployed or executed. A bounded `ReadStatusV3File` helper is now
+available for a future producer: it retries incomplete/unstable reads, caps
+input at 4 MiB, verifies file identity and metadata stability, and returns
+only a fully parsed v3 snapshot. Its retry count/delay are bounded by the API;
+it has no cursor or delivery side effects. The live GER1 file is mode 0600
+root:root, so a future reader must run with appropriate read permissions; no
+permission change was made. `ReadOpenVPNDaemonEpoch` now derives the daemon
+identity from Linux boot ID plus validated `/proc/<pid>/stat` start ticks and
+requires the target process comm to be `openvpn`; it does not rely on wall
+clock or PID alone. No Management interface or
 `management-client-auth` change is required for this status-file approach.
 
 The current WireGuard poller already persists one `ovl_vpn_sessions.session_key`
@@ -317,3 +349,12 @@ was rejected with HTTP 401 while the Node remained pending. This confirms
 TLS, local key loading, request signing and the pending-node gate. No Agent
 service/process or protocol producer was started, no spool item was created,
 and no accounting event was accepted.
+
+### OpenVPN read-only dry-run CLI
+
+cmd/ovl-openvpn-shadow-producer composes the Status Format 3 file reader,
+Linux daemon-epoch resolver and Interim-only observation mapper. It requires an
+explicit PID and node identity, verifies that the daemon epoch is unchanged
+across the snapshot read, and emits aggregate counts only. It has no spool,
+sender, timer, service or database integration. It does not infer Start or Stop
+from a single status snapshot.

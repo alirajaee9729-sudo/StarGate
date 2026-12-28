@@ -42,6 +42,7 @@ type StatusSnapshot struct {
 func ParseStatusV3(r io.Reader) (StatusSnapshot, error) {
 	s := StatusSnapshot{Clients: make([]StatusClient, 0)}
 	var clientColumns map[string]int
+	seenClientPeer := make(map[string]struct{})
 	foundEnd := false
 	scanner := bufio.NewScanner(r)
 	scanner.Buffer(make([]byte, 4096), 1024*1024)
@@ -63,6 +64,12 @@ func ParseStatusV3(r io.Reader) (StatusSnapshot, error) {
 			if len(fields) >= 3 && fields[1] == "CLIENT_LIST" {
 				clientColumns = make(map[string]int, len(fields)-2)
 				for i, name := range fields[2:] {
+					if name == "" {
+						return StatusSnapshot{}, ErrInvalidOpenVPNStatusV3
+					}
+					if _, exists := clientColumns[name]; exists {
+						return StatusSnapshot{}, ErrInvalidOpenVPNStatusV3
+					}
 					clientColumns[name] = i
 				}
 			}
@@ -127,6 +134,11 @@ func ParseStatusV3(r io.Reader) (StatusSnapshot, error) {
 				return StatusSnapshot{}, ErrInvalidOpenVPNStatusV3
 			}
 			c.HasPeerID = true
+			clientPeerKey := fmt.Sprintf("%d:%d", c.ClientID, c.PeerID)
+			if _, exists := seenClientPeer[clientPeerKey]; exists {
+				return StatusSnapshot{}, ErrInvalidOpenVPNStatusV3
+			}
+			seenClientPeer[clientPeerKey] = struct{}{}
 			s.Clients = append(s.Clients, c)
 		case "END":
 			foundEnd = true
@@ -153,7 +165,7 @@ func ParseStatusV3(r io.Reader) (StatusSnapshot, error) {
 // The returned identity intentionally has no EventID; callers create one for
 // each snapshot with StatusClientEventID and then ToUnifiedIdentity.
 func StatusClientIdentity(nodeUUID, daemonEpoch string, c StatusClient) (UnifiedIdentity, error) {
-	if strings.TrimSpace(daemonEpoch) == "" || len(daemonEpoch) > 128 || !c.HasClientID || !c.HasPeerID || c.ConnectedSinceAt < 1 {
+	if !validOpenVPNDaemonEpoch(daemonEpoch) || !c.HasClientID || !c.HasPeerID || c.ConnectedSinceAt < 1 {
 		return UnifiedIdentity{}, ErrInvalidUnifiedOpenVPNIdentity
 	}
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%d|%d", daemonEpoch, c.ClientID, c.PeerID, c.ConnectedSinceAt)))
@@ -176,5 +188,36 @@ func StatusClientEventID(sessionID, eventType string, rx, tx uint64) (string, er
 		return "", ErrInvalidUnifiedOpenVPNIdentity
 	}
 	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d|%d", sessionID, eventType, rx, tx)))
+	return hex.EncodeToString(h[:]), nil
+}
+
+// validOpenVPNDaemonEpoch requires the exact producer contract:
+// lowercase Linux boot_id UUID plus positive /proc/<pid>/stat start-time ticks.
+// This prevents a caller from substituting a mutable label or wall-clock time.
+func validOpenVPNDaemonEpoch(value string) bool {
+	if len(value) < 38 || len(value) > 64 || strings.TrimSpace(value) != value {
+		return false
+	}
+	parts := strings.Split(value, ":")
+	if len(parts) != 2 || len(parts[0]) != 36 || strings.ToLower(parts[0]) != parts[0] {
+		return false
+	}
+	if _, err := parseNodeUUID(parts[0]); err != nil {
+		return false
+	}
+	ticks, err := strconv.ParseUint(parts[1], 10, 64)
+	return err == nil && ticks > 0 && strconv.FormatUint(ticks, 10) == parts[1]
+}
+
+// StatusClientObservationEventID includes the source snapshot time so each
+// distinct observation can renew the shadow lease, while a retry of the same
+// snapshot remains idempotent. Event time is the OpenVPN TIME row, never local
+// producer wall-clock time.
+func StatusClientObservationEventID(sessionID, eventType string, snapshotTime, rx, tx uint64) (string, error) {
+	if strings.TrimSpace(sessionID) == "" || len(sessionID) > 128 || snapshotTime < 1 ||
+		(eventType != "interim") {
+		return "", ErrInvalidUnifiedOpenVPNIdentity
+	}
+	h := sha256.Sum256([]byte(fmt.Sprintf("%s|%s|%d|%d|%d", sessionID, eventType, snapshotTime, rx, tx)))
 	return hex.EncodeToString(h[:]), nil
 }

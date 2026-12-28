@@ -228,3 +228,96 @@ func TestToUnifiedEventFromShadowAssociationUsesCapturedGeneration(t *testing.T)
 		t.Fatal("unexpected lifecycle type accepted")
 	}
 }
+
+func TestResolveLegacySessionGenerationReconnectAndRekeyBoundaries(t *testing.T) {
+	pubA := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	pubB := "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+	sumA := sha256.Sum256([]byte(pubA))
+	sumB := sha256.Sum256([]byte(pubB))
+	base := LegacyAccountingSourceEvent{
+		PeerAccountingKey: "wireguard:ger2:" + hex.EncodeToString(sumA[:]),
+		UserID:            77, Server: "ger2", EventKey: stableWGEvent,
+		Username: "alice", EventType: "Interim-Update", EventTime: 200,
+	}
+	oldGeneration := LegacySessionCandidate{
+		SessionKey: "wireguard:ger2:" + strings.Repeat("a", 64), UserID: 77,
+		Server: "ger2", PublicKey: pubA, StartedAt: 100, LastUpdate: 199,
+	}
+	newGeneration := LegacySessionCandidate{
+		SessionKey: "wireguard:ger2:" + strings.Repeat("b", 64), UserID: 77,
+		Server: "ger2", PublicKey: pubA, StartedAt: 200, LastUpdate: 300,
+	}
+	got, err := ResolveLegacySessionGeneration(base, []LegacySessionCandidate{oldGeneration, newGeneration})
+	if err != nil || got.SessionKey != newGeneration.SessionKey {
+		t.Fatalf("reconnect boundary resolved to wrong generation: got=%+v err=%v", got, err)
+	}
+
+	// A changed peer public key (rekey/re-provision) is a distinct peer
+	// identity. Even with the same user and time window it must not match
+	// an event carrying the previous peer-accounting key.
+	rekeyed := newGeneration
+	rekeyed.SessionKey = "wireguard:ger2:" + strings.Repeat("c", 64)
+	rekeyed.PublicKey = pubB
+	if _, err := ResolveLegacySessionGeneration(base, []LegacySessionCandidate{rekeyed}); !errors.Is(err, ErrWireGuardGenerationUnmatched) {
+		t.Fatalf("event matched a rekeyed public key: %v", err)
+	}
+	base.PeerAccountingKey = "wireguard:ger2:" + hex.EncodeToString(sumB[:])
+	got, err = ResolveLegacySessionGeneration(base, []LegacySessionCandidate{rekeyed})
+	if err != nil || got.SessionKey != rekeyed.SessionKey {
+		t.Fatalf("new peer key did not resolve its own generation: got=%+v err=%v", got, err)
+	}
+}
+
+func TestResolveLegacySessionGenerationRejectsAmbiguousReconnectBoundary(t *testing.T) {
+	pub := "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	sum := sha256.Sum256([]byte(pub))
+	event := LegacyAccountingSourceEvent{
+		PeerAccountingKey: "wireguard:ger1:" + hex.EncodeToString(sum[:]),
+		UserID:            88, Server: "ger1", EventKey: stableWGEvent,
+		Username: "alice", EventType: "Interim-Update", EventTime: 200,
+	}
+	first := LegacySessionCandidate{SessionKey: "wireguard:ger1:" + strings.Repeat("a", 64),
+		UserID: 88, Server: "ger1", PublicKey: pub, StartedAt: 100, LastUpdate: 200}
+	second := LegacySessionCandidate{SessionKey: "wireguard:ger1:" + strings.Repeat("b", 64),
+		UserID: 88, Server: "ger1", PublicKey: pub, StartedAt: 200, LastUpdate: 300}
+	if _, err := ResolveLegacySessionGeneration(event, []LegacySessionCandidate{first, second}); !errors.Is(err, ErrWireGuardGenerationAmbiguous) {
+		t.Fatalf("overlapping inclusive generation boundary was guessed: %v", err)
+	}
+}
+
+func TestResolveLegacySessionGenerationRejectsInvalidBase64PublicKey(t *testing.T) {
+	invalidKeys := []string{
+		"!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!=",
+		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA!",
+	}
+	event := LegacyAccountingSourceEvent{
+		PeerAccountingKey: "wireguard:ger1:" + strings.Repeat("0", 64),
+		UserID:            42, Server: "ger1", EventKey: stableWGEvent,
+		Username: "alice", EventType: "Interim-Update", EventTime: 150,
+	}
+	for _, publicKey := range invalidKeys {
+		candidate := LegacySessionCandidate{SessionKey: persistedWGSession, UserID: 42,
+			Server: "ger1", PublicKey: publicKey, StartedAt: 100, LastUpdate: 200}
+		if _, err := ResolveLegacySessionGeneration(event, []LegacySessionCandidate{candidate}); !errors.Is(err, ErrWireGuardGenerationUnmatched) {
+			t.Fatalf("invalid base64 public key accepted (%q): %v", publicKey, err)
+		}
+	}
+}
+
+func TestToUnifiedIdentityKeepsReconnectAndRekeyGenerationsSeparate(t *testing.T) {
+	first, err := ToUnifiedIdentity(unifiedTestNode, "wireguard:ger2:"+strings.Repeat("1", 64), stableWGEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconnected, err := ToUnifiedIdentity(unifiedTestNode, "wireguard:ger2:"+strings.Repeat("2", 64), stableWGEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rekeyed, err := ToUnifiedIdentity(unifiedTestNode, "wireguard:ger2:"+strings.Repeat("3", 64), stableWGEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.SessionUUID == reconnected.SessionUUID || reconnected.SessionUUID == rekeyed.SessionUUID || first.SessionUUID == rekeyed.SessionUUID {
+		t.Fatal("distinct reconnect/rekey generations collapsed into one unified session")
+	}
+}

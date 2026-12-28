@@ -3,6 +3,7 @@ package wireguard
 import (
 	"crypto/sha1"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -16,6 +17,8 @@ var ErrInvalidUnifiedWireGuardIdentity = errors.New("invalid unified WireGuard s
 
 var persistedSessionKeyPattern = regexp.MustCompile(`^wireguard:[A-Za-z0-9._-]{1,48}:[a-fA-F0-9]{64}$`)
 var stableSourceEventPattern = regexp.MustCompile(`^[a-fA-F0-9]{64}$`)
+var wireGuardPublicKeyPattern = regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`)
+var wireGuardServerPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`)
 
 type UnifiedIdentity struct {
 	SessionUUID       string
@@ -56,13 +59,14 @@ type LegacyAccountingRecord struct {
 // it already carries the exact generation-specific session key and a
 // generation-scoped source event ID captured inside the legacy transaction.
 type ShadowGenerationAssociation struct {
-	GenerationSessionKey string
-	SourceEventID        string
-	Username             string
-	EventType            string
-	InputTotalBytes      uint64
-	OutputTotalBytes     uint64
-	EventTime            int64
+	SourceRowID          uint64 `json:"source_row_id"`
+	GenerationSessionKey string `json:"generation_session_key"`
+	SourceEventID        string `json:"source_event_id"`
+	Username             string `json:"username"`
+	EventType            string `json:"event_type"`
+	InputTotalBytes      uint64 `json:"input_total_bytes"`
+	OutputTotalBytes     uint64 `json:"output_total_bytes"`
+	EventTime            int64  `json:"event_time"`
 }
 
 // ToUnifiedEventFromShadowAssociation maps only the forward-only association
@@ -116,7 +120,7 @@ var ErrWireGuardGenerationAmbiguous = errors.New("WireGuard accounting event mat
 // user/server/public-key relation and event-time interval. Zero or multiple
 // matches fail closed; callers must quarantine rather than guess.
 func ResolveLegacySessionGeneration(event LegacyAccountingSourceEvent, candidates []LegacySessionCandidate) (LegacyAccountingRecord, error) {
-	if event.UserID == 0 || !regexp.MustCompile(`^[A-Za-z0-9._-]{1,48}$`).MatchString(event.Server) ||
+	if event.UserID == 0 || !wireGuardServerPattern.MatchString(event.Server) ||
 		!stableSourceEventPattern.MatchString(event.EventKey) || event.EventTime < 1 ||
 		strings.TrimSpace(event.Username) == "" || len(event.Username) > 128 ||
 		event.EventType != "Interim-Update" {
@@ -130,7 +134,11 @@ func ResolveLegacySessionGeneration(event LegacyAccountingSourceEvent, candidate
 			c.LastUpdate < c.StartedAt || event.EventTime < c.StartedAt || event.EventTime > c.LastUpdate {
 			continue
 		}
-		if len(c.PublicKey) != 44 || !regexp.MustCompile(`^[A-Za-z0-9+/]{43}=$`).MatchString(c.PublicKey) {
+		if !wireGuardPublicKeyPattern.MatchString(c.PublicKey) {
+			continue
+		}
+		decodedPublicKey, decodeErr := base64.StdEncoding.DecodeString(c.PublicKey)
+		if decodeErr != nil || len(decodedPublicKey) != 32 {
 			continue
 		}
 		sum := sha256.Sum256([]byte(c.PublicKey))

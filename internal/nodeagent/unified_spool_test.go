@@ -182,3 +182,105 @@ func TestUnifiedSpoolUsesPrivatePermissions(t *testing.T) {
 		t.Fatalf("event mode=%o", info.Mode().Perm())
 	}
 }
+
+func TestUnifiedSpoolReplayAfterCrashBeforeProgressIsIdempotent(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	firstProcess, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := []UnifiedEvent{
+		spoolTestEvent("323e4567-e89b-42d3-a456-426614174030", 800),
+		spoolTestEvent("323e4567-e89b-42d3-a456-426614174031", 801),
+		spoolTestEvent("323e4567-e89b-42d3-a456-426614174032", 802),
+	}
+	// Model a process stopping after durable enqueue but before any external
+	// page-progress marker is recorded. The next run starts its full rescan.
+	for _, event := range events {
+		if err := firstProcess.Enqueue(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	restartedProcess, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range events {
+		if err := restartedProcess.Enqueue(event); err != nil {
+			t.Fatalf("full-rescan replay was not idempotent for %s: %v", event.EventID, err)
+		}
+	}
+	pending, err := restartedProcess.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != len(events) {
+		t.Fatalf("replay created duplicates or lost events: got %d want %d", len(pending), len(events))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsonFiles := 0
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".json" {
+			jsonFiles++
+		}
+	}
+	if jsonFiles != len(events) {
+		t.Fatalf("unique durable event files=%d want=%d", jsonFiles, len(events))
+	}
+}
+
+func TestUnifiedSpoolRetriesAfterFilesystemUnavailable(t *testing.T) {
+	root := t.TempDir()
+	validDir := filepath.Join(root, "spool")
+	spool, err := NewUnifiedSpool(validDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174033", 803)
+	spool.Dir = filepath.Join(root, "not-created-yet")
+	if err := spool.Enqueue(event); err == nil {
+		t.Fatal("enqueue unexpectedly succeeded while spool path was unavailable")
+	}
+	if err := os.Mkdir(spool.Dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatalf("enqueue did not recover after filesystem became available: %v", err)
+	}
+	pending, err := spool.Pending()
+	if err != nil || len(pending) != 1 || pending[0].EventID != event.EventID {
+		t.Fatalf("retry did not persist exactly one event: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestUnifiedSpoolIgnoresIncompleteTemporaryFileAfterCrash(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	spool, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A crash before hard-link publication can leave a partial temp file.
+	// Pending must ignore it; only the final .json name is a committed event.
+	if err := os.WriteFile(filepath.Join(dir, ".pending-crash-fragment"), []byte("{partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := spool.Pending()
+	if err != nil {
+		t.Fatalf("incomplete unpublished temp file blocked recovery: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("unpublished temporary data was treated as an event: %+v", pending)
+	}
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174034", 804)
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatal(err)
+	}
+	pending, err = spool.Pending()
+	if err != nil || len(pending) != 1 || pending[0].EventID != event.EventID {
+		t.Fatalf("valid event did not recover alongside stale temp file: pending=%+v err=%v", pending, err)
+	}
+}

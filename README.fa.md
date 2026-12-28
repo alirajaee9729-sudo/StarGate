@@ -6,7 +6,7 @@ StarGate مخزن مستقل پروژهٔ OVL است؛ جدا از BBR و با �
 OpenVPN، WireGuard، Cisco-compatible SSL VPN (ocserv)، L2TP/IPsec و IKEv2/IPsec.
 
 ## نسخه نصب نود
-Installer در نسخهٔ 1.0.9 پلاگین‌های لازم strongSwan برای EAP-MSCHAPv2 و رمزنگاری استاندارد را نصب می‌کند و قالب PPP/L2TP را با احراز MSCHAPv2 و RADIUS صریح می‌سازد.
+نسخهٔ فعلی اسکریپت نصب نود 1.0.14 است. نسخهٔ مرجع در مسیر `installer/5vpl.sh` و نسخهٔ همسان آن در `scripts/5vpl.sh` نگهداری می‌شود؛ هر دو با محتوای تأییدشدهٔ `/root/5vpl.sh` روی GER1 یکسان هستند.
 
 ## پیش‌نیازهای نصب
 - Ubuntu 22.04/24.04 و دسترسی root
