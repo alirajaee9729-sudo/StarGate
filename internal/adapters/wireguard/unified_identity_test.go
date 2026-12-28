@@ -2,13 +2,14 @@ package wireguard
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"ovl-rebuilt-api/internal/accounting"
 )
 
 const unifiedTestNode = "123e4567-e89b-42d3-a456-426614174000"
-const persistedWGSession = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const persistedWGSession = "wireguard:ger1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 const stableWGEvent = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
 func TestToUnifiedIdentityUsesPersistedGenerationAndStableEvent(t *testing.T) {
@@ -37,7 +38,7 @@ func TestToUnifiedIdentitySeparatesGenerationsEventsAndNodes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherGeneration, err := ToUnifiedIdentity(unifiedTestNode, "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", stableWGEvent)
+	otherGeneration, err := ToUnifiedIdentity(unifiedTestNode, "wireguard:ger1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", stableWGEvent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +60,10 @@ func TestToUnifiedIdentityRejectsNonDurableInputs(t *testing.T) {
 		{"bad", persistedWGSession, stableWGEvent},
 		{unifiedTestNode, "peer-public-key", stableWGEvent},
 		{unifiedTestNode, "", stableWGEvent},
+		{unifiedTestNode, " wireguard:ger1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", stableWGEvent},
+		{unifiedTestNode, string(make([]byte, 129)), stableWGEvent},
 		{unifiedTestNode, persistedWGSession, ""},
+		{unifiedTestNode, persistedWGSession, "event with spaces"},
 		{unifiedTestNode, persistedWGSession, string(make([]byte, 129))},
 	}
 	for i, tc := range cases {
@@ -81,5 +85,56 @@ func TestToUnifiedEventRequiresIdentityToMatchPayload(t *testing.T) {
 	p.SourceEventID = "different-event"
 	if _, err := ToUnifiedEvent(unifiedTestNode, "node-01", p, identity); err == nil {
 		t.Fatal("mismatched source event identity accepted")
+	}
+}
+
+func TestToUnifiedIdentityPreservesOpaqueLegacySessionKeyExactly(t *testing.T) {
+	key := "wireguard:ger2:" + "ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789"
+	identity, err := ToUnifiedIdentity(unifiedTestNode, key, stableWGEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.ExternalSessionID != key {
+		t.Fatalf("opaque session key was normalized or changed: got %q want %q", identity.ExternalSessionID, key)
+	}
+	lowerCaseKey, err := ToUnifiedIdentity(unifiedTestNode, strings.ToLower(key), stableWGEvent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identity.SessionUUID == lowerCaseKey.SessionUUID {
+		t.Fatal("case-distinct opaque persisted keys unexpectedly collapsed")
+	}
+}
+
+func TestToUnifiedEventFromLegacyRecordUsesGenerationKeyAndCumulativeTotals(t *testing.T) {
+	record := LegacyAccountingRecord{
+		SessionKey: persistedWGSession, EventKey: stableWGEvent,
+		Username: "alice", EventType: "Interim-Update",
+		InputTotalBytes: 1234567, OutputTotalBytes: 7654321,
+		EventTime: 1700000123,
+	}
+	event, err := ToUnifiedEventFromLegacyRecord(unifiedTestNode, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if event.Protocol != "wireguard" || event.Type != "interim" ||
+		event.ExternalSessionID != persistedWGSession || event.Username != "alice" ||
+		event.InputBytes != record.InputTotalBytes || event.OutputBytes != record.OutputTotalBytes ||
+		event.EventTime != record.EventTime {
+		t.Fatalf("legacy row was not mapped as cumulative unified event: %+v", event)
+	}
+	retry, err := ToUnifiedEventFromLegacyRecord(unifiedTestNode, record)
+	if err != nil || retry != event {
+		t.Fatalf("retry changed event identity or payload: retry=%+v err=%v", retry, err)
+	}
+}
+
+func TestToUnifiedEventFromLegacyRecordRejectsUnknownLifecycle(t *testing.T) {
+	record := LegacyAccountingRecord{
+		SessionKey: persistedWGSession, EventKey: stableWGEvent,
+		Username: "alice", EventType: "Start", EventTime: 1700000123,
+	}
+	if _, err := ToUnifiedEventFromLegacyRecord(unifiedTestNode, record); err == nil {
+		t.Fatal("adapter invented support for an unobserved legacy lifecycle type")
 	}
 }
