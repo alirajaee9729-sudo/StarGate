@@ -65,3 +65,31 @@ infer server identity from a display name or legacy ID alone.
   behavior is changed.
 - The existing signed `/internal/accounting/shadow` handler writes the legacy
   accounting shadow tables; it is not the unified-session event ingestion path.
+
+## OpenGate pre-enrollment verification (2026-12-28)
+
+The read-only WireGuard preflight currently resolves both intended nodes by
+exact endpoint identity:
+
+| Node target | Endpoint | Registry UUID | Legacy ID | Existing nodes |
+|---|---|---|---:|---:|
+| GER1 | `185.129.203.147` | `33f1d666-023c-11f2-835a-000c291a6f9a` | 1 | 0 |
+| GER2 | `185.129.203.143` | `33f1db00-023c-11f2-835a-000c291a6f9a` | 2 | 0 |
+
+Both `ovl_nodes` and `ovl_server_registry` are InnoDB. The node table has
+unique constraints on `node_uuid`, `slug`, and `signing_public_key`. There are
+zero active and zero pending nodes. The preflight exits with code 2 because
+there is no enrolled active node; this is expected and safe.
+
+The `EnrollPending` helper is currently referenced only by its package and
+unit tests; no HTTP route or production caller is registered. Thus enrollment
+cannot be triggered remotely through the current application. The next step
+requires an explicit operator-approved enrollment ceremony: generate each
+Ed25519 private key on its own GER node (never on OpenGate), keep the private
+key local with restrictive permissions, send only the public key and exact
+identity metadata to the control plane, create a pending row, and separately
+verify reachability/signature/nonce/source CIDR before any activation. No such
+key generation or enrollment has yet been performed.
+
+The separate active registry row for GER3 (legacy ID 3) is outside the current
+GER1/GER2 scope and remains untouched.
