@@ -290,3 +290,20 @@ active WireGuard endpoint `185.129.203.147` uniquely maps to legacy server ID 1
 alias rows were removed after exact-scope backup and explicit approval. GER2
 endpoint `185.129.203.143` maps uniquely to legacy ID 2. Both producer gates
 remain blocked solely because no active node enrollment exists yet.
+
+## Pending GER Node bootstrap and isolated unified route
+
+GER1 and GER2 each now have one exact-UUID `ovl_nodes` row in `pending`
+state, with only the `wireguard` capability and a `/32` source CIDR matching
+their observed public egress IP. Each node generated its own Ed25519 keypair;
+private keys remain local and are mode 0600. The CA certificate, strict
+unified-agent config and empty mode-0700 spool directory are staged, but the
+Node Agent binary/service and protocol producer are not installed or started.
+
+The 7443 Apache vhost now proxies only `/internal/unified/session-event` to a
+separate Go sidecar on `127.0.0.1:7083`. The existing live Go status API on
+7080 remains unchanged. The sidecar is `ovl-unified-shadow-api.service`; the
+route is restricted to the GER1/GER2 public source addresses. TLS-verified
+unsigned POSTs from both nodes return 401, confirming route and signature
+checks without event ingestion. The WireGuard preflight remains blocked until
+both pending Nodes are separately activated after signed health/replay checks.
