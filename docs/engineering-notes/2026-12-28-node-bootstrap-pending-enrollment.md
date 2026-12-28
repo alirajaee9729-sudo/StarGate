@@ -136,3 +136,25 @@ production use, add server-side challenge persistence, atomic one-time nonce
 claim, a dedicated health endpoint, rate limits, audit records, and a distinct
 operator-approved activation path. Existing unified event endpoint remains
 pending-only because both Nodes are still pending.
+
+## Live health challenge endpoint and atomic replay protection
+
+Added `internal/nodeenrollment/http.go`, wired the pending-only handler into
+`cmd/statusapi/main.go` and `internal/statusapi/http.go`, and proxied the two
+exact routes through the TLS Apache vhost on OpenGate. Redis stores each
+challenge with a 60-second TTL and uses a Lua compare-and-delete script for
+atomic one-time consumption. The handler validates registered public key,
+node/server binding, source CIDR, pending state, active server, response
+capabilities and signature before consuming the challenge. Health responses
+are observation-only and do not activate nodes.
+
+Validation: full `go test -race ./...`, `go vet ./...`, Node Agent and Status
+API builds passed before final deployment; focused race tests and vet passed
+after the final capability subset check. The exact Redis Lua operation returned
+1 on first consume and 0 on replay. Challenge issuance was tested from GER1
+and GER2 over TLS; both returned HTTP 200 with correct UUID bindings and 60s
+TTL. Status API and Apache are active after controlled restart/reload.
+
+Safety: no Node Agent service, poller, producer, VPN hook or VPN daemon was
+started/restarted. No persistent GER1/GER2 files were changed; `/root/5vpl.sh`
+was inspected and its hash remained unchanged. Both DB nodes remain pending.
