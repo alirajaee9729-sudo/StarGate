@@ -48,11 +48,11 @@ The currently verified candidate mapping is:
 
 | Canonical server UUID | Legacy ID | Display | Candidate source host |
 |---|---:|---|---|
-| `33f1d666-023c-11f2-835a-000c291a6f9a` | 1 | ger1 | `185.129.203.147/32` |
-| `33f1db00-023c-11f2-835a-000c291a6f9a` | 2 | ger2 | `185.129.203.143/32` |
+| `c9007325-7bcb-54f2-b4d0-0842257e20d9` | 1 | ger1 | `198.51.100.147/32` |
+| `60160058-a81e-56a1-b1d3-6f5afb06457f` | 2 | ger2 | `198.51.100.143/32` |
 
 This mapping is an explicit policy input, not a hard-coded fallback. The other
-registry entry displayed as `ger1` (`33f1e117-023c-11f2-835a-000c291a6f9a`,
+registry entry displayed as `ger1` (`5473c4d6-9c6b-51a6-9794-9354bf4335dc`,
 legacy ID 4) is excluded until its ownership and purpose are resolved. Never
 infer server identity from a display name or legacy ID alone.
 
@@ -65,3 +65,5 @@ infer server identity from a display name or legacy ID alone.
   behavior is changed.
 - The existing signed `/internal/accounting/shadow` handler writes the legacy
   accounting shadow tables; it is not the unified-session event ingestion path.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.
