@@ -129,3 +129,31 @@ func TestRunRejectsInvalidArgumentsAndUnknownFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestLifecycleRestart(t *testing.T) {
+	d := t.TempDir()
+	if err := os.Chmod(d, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeProcFixture(t, d, 4242, "openvpn", "98765")
+	path := filepath.Join(d, "status")
+	args := []string{"--state-dir=" + d, "--missed-before-stop=1", "--max-gap-seconds=30", "--node-uuid=" + testNodeUUID, "--node-slug=test-node", "--pid=4242", "--status-file=" + path, "--proc-root=" + d, "--attempts=2", "--retry-delay=0"}
+	empty := strings.Split(testStatus, "\nCLIENT_LIST")[0] + "\nEND\n"
+	for i, status := range []string{testStatus, testStatus, strings.Replace(testStatus, "1798345460", "1798345461", 1), strings.Replace(empty, "1798345460", "1798345462", 1)} {
+		if err := os.WriteFile(path, []byte(status), 0600); err != nil {
+			t.Fatal(err)
+		}
+		var out, stderr bytes.Buffer
+		if err := run(args, &out, &stderr); err != nil {
+			t.Fatal(i, err)
+		}
+		var got summary
+		if json.Unmarshal(out.Bytes(), &got) != nil || got.Delivery || got.Mode != "spool-only" || got.Enqueued != []int{1, 0, 1, 1}[i] {
+			t.Fatal(i, out.String())
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(d, "spool", "*.json"))
+	if len(files) != 3 {
+		t.Fatal(len(files))
+	}
+}

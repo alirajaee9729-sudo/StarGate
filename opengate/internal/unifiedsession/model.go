@@ -11,16 +11,17 @@ import (
 )
 
 var (
-	uuidRE                = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
-	digestRE              = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
-	ErrInvalidRequest     = errors.New("invalid unified-session request")
-	ErrCapacityReached    = errors.New("unified session capacity reached")
-	ErrReservationClosed  = errors.New("reservation is closed; use a new session UUID")
-	ErrNodeNotActive      = errors.New("unified-session node is not active and mapped")
-	ErrSessionIdentity    = errors.New("unified-session identity mismatch")
-	ErrSessionStopped     = errors.New("unified session is already stopped")
-	ErrEventKeyConflict   = errors.New("event key was reused with different event content")
-	ErrReservationMissing = errors.New("a valid pending capacity reservation is required before Start")
+	uuidRE                   = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$`)
+	digestRE                 = regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
+	ErrInvalidRequest        = errors.New("invalid unified-session request")
+	ErrCapacityReached       = errors.New("unified session capacity reached")
+	ErrReservationClosed     = errors.New("reservation is closed; use a new session UUID")
+	ErrNodeNotActive         = errors.New("unified-session node is not active and mapped")
+	ErrSessionIdentity       = errors.New("unified-session identity mismatch")
+	ErrSessionStopped        = errors.New("unified session is already stopped")
+	ErrSessionAlreadyStarted = errors.New("unified session already has a Start event")
+	ErrEventKeyConflict      = errors.New("event key was reused with different event content")
+	ErrReservationMissing    = errors.New("a valid pending capacity reservation is required before Start")
 )
 
 type Protocol string
@@ -102,6 +103,22 @@ func SessionKey(nodeUUID string, protocol Protocol, externalID string) (string, 
 	sum := sha256.Sum256([]byte(strings.ToLower(nodeUUID) + "|" + string(protocol) + "|" + externalID))
 	return hex.EncodeToString(sum[:]), nil
 }
+
+// SessionKeyForIdentity includes the immutable Session UUID so that two
+// independently scoped endpoints may legitimately reuse an external
+// Acct-Session-Id without colliding on the shadow table's unique session_key.
+func SessionKeyForIdentity(nodeUUID string, protocol Protocol, externalID, sessionUUID string) (string, error) {
+	if !validUUID(sessionUUID) {
+		return "", ErrInvalidRequest
+	}
+	base, err := SessionKey(nodeUUID, protocol, externalID)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256([]byte(base + "|" + strings.ToLower(sessionUUID)))
+	return hex.EncodeToString(sum[:]), nil
+}
+
 func (r ReservationRequest) Validate() error {
 	if !validUUID(r.ReservationUUID) || !validUUID(r.SessionUUID) || r.UserID == 0 || r.SessionLimit == 0 || r.TTL <= 0 || r.TTL > 24*time.Hour {
 		return ErrInvalidRequest

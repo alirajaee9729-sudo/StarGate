@@ -60,8 +60,8 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 	defer func() {
 		_, _ = db.Exec(`DELETE FROM ovl_unified_event_ledger WHERE node_uuid=?`, nodeUUID)
 		_, _ = db.Exec(`DELETE FROM ovl_unified_shadow_sessions WHERE node_uuid=?`, nodeUUID)
-		_, _ = db.Exec(`DELETE FROM ovl_unified_capacity_reservations WHERE user_id IN (910000000000001,910000000000002,910000000000003)`)
-		_, _ = db.Exec(`DELETE FROM ovl_unified_user_guards WHERE user_id IN (910000000000001,910000000000002,910000000000003)`)
+		_, _ = db.Exec(`DELETE FROM ovl_unified_capacity_reservations WHERE user_id IN (910000000000001,910000000000002,910000000000003,910000000000004)`)
+		_, _ = db.Exec(`DELETE FROM ovl_unified_user_guards WHERE user_id IN (910000000000001,910000000000002,910000000000003,910000000000004)`)
 		_, _ = db.Exec(`DELETE FROM ovl_nodes WHERE node_uuid=?`, nodeUUID)
 	}()
 	store := Store{DB: db}
@@ -135,9 +135,35 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 		return Event{NodeUUID: nodeUUID, EventKey: digest(nodeUUID + "|" + tag), SessionUUID: sessionUUID, Protocol: OpenVPN, ExternalSessionID: "integration-session", UserID: eventUser, Username: "unified-integration-user", Type: typ, EventTime: at, ReceivedAt: time.Now().Unix(), LeaseTTL: 90 * time.Second, InputBytes: in, OutputBytes: out, PayloadSHA256: digest(tag)}
 	}
 	start := mkEvent(Start, now, 100, 200, "start")
-	got, err := store.ApplyEvent(ctx, start)
-	if err != nil {
-		t.Fatalf("Start: %+v %v", got, err)
+	// Simultaneous retries must see the winning transaction even under
+	// InnoDB REPEATABLE READ. Exactly one Start may consume the reservation.
+	const attempts = 12
+	type outcome struct {
+		result EventResult
+		err    error
+	}
+	outcomes := make(chan outcome, attempts)
+	begin := make(chan struct{})
+	for i := 0; i < attempts; i++ {
+		go func() {
+			<-begin
+			result, err := store.ApplyEvent(ctx, start)
+			outcomes <- outcome{result, err}
+		}()
+	}
+	close(begin)
+	applied := 0
+	var got EventResult
+	for i := 0; i < attempts; i++ {
+		o := <-outcomes
+		if o.err != nil || o.result.State != "active" {
+			t.Errorf("concurrent Start: %+v %v", o.result, o.err)
+		} else if !o.result.Duplicate {
+			applied++
+		}
+	}
+	if applied != 1 || t.Failed() {
+		t.Fatalf("applied %d of %d concurrent starts, want one and %d duplicates", applied, attempts, attempts-1)
 	}
 	var reservationState string
 	if err = db.QueryRowContext(ctx, `SELECT reservation_state FROM ovl_unified_capacity_reservations WHERE session_uuid=?`, sessionUUID).Scan(&reservationState); err != nil || reservationState != "committed" {
@@ -167,9 +193,55 @@ func TestUnifiedSessionSQLIntegration(t *testing.T) {
 	if e != nil || !replacement.Allowed {
 		t.Fatalf("expired reservation still consumed capacity: %+v %v", replacement, e)
 	}
+	// The bounded expiry worker must transition both stale active sessions
+	// and pending reservations, and the operation must be idempotent.
+	const leaseUser uint64 = 910000000000004
+	leaseNow := time.Now().Truncate(time.Second)
+	leaseSession := randomUUID(t)
+	leaseReservation := ReservationRequest{ReservationUUID: randomUUID(t), SessionUUID: leaseSession, UserID: leaseUser, SessionLimit: 1, TTL: time.Minute}
+	if res, e := store.ReserveCapacity(ctx, leaseReservation); e != nil || !res.Allowed {
+		t.Fatalf("lease reservation: %+v %v", res, e)
+	}
+	leaseStart := Event{NodeUUID: nodeUUID, EventKey: digest("lease-start"), SessionUUID: leaseSession, Protocol: OpenVPN, ExternalSessionID: "lease-session", UserID: leaseUser, Username: "unified-integration-user", Type: Start, EventTime: leaseNow.Unix(), ReceivedAt: leaseNow.Unix(), LeaseTTL: time.Second, PayloadSHA256: digest("lease-start-payload")}
+	if _, e := store.ApplyEvent(ctx, leaseStart); e != nil {
+		t.Fatalf("lease Start: %v", e)
+	}
+	lateHeartbeat := Event{NodeUUID: nodeUUID, EventKey: digest("lease-late-heartbeat"), SessionUUID: leaseSession, Protocol: OpenVPN, ExternalSessionID: "lease-session", UserID: leaseUser, Username: "unified-integration-user", Type: Heartbeat, EventTime: leaseNow.Unix() + 2, ReceivedAt: leaseNow.Unix() + 2, LeaseTTL: 90 * time.Second, PayloadSHA256: digest("lease-late-heartbeat-payload")}
+	lateResult, e := store.ApplyEvent(ctx, lateHeartbeat)
+	if e != nil || !lateResult.Stale {
+		t.Fatalf("late heartbeat unexpectedly renewed expired lease: %+v %v", lateResult, e)
+	}
+	var heartbeatStatus, heartbeatError string
+	if e = db.QueryRowContext(ctx, `SELECT processing_status,error_code FROM ovl_unified_event_ledger WHERE node_uuid=? AND event_key=?`, nodeUUID, lateHeartbeat.EventKey).Scan(&heartbeatStatus, &heartbeatError); e != nil || heartbeatStatus != "quarantined" || heartbeatError != "event_after_lease_expiry" {
+		t.Fatalf("late heartbeat ledger status=%s error=%s err=%v", heartbeatStatus, heartbeatError, e)
+	}
+	expiryResult, e := store.ExpireLeases(ctx, leaseNow.Add(2*time.Second), 100)
+	if e != nil || expiryResult.SessionsExpired != 1 || expiryResult.ReservationsExpired != 1 {
+		t.Fatalf("lease expiry batch: %+v %v", expiryResult, e)
+	}
+	var leaseState string
+	if e = db.QueryRowContext(ctx, `SELECT state FROM ovl_unified_shadow_sessions WHERE session_uuid=?`, leaseSession).Scan(&leaseState); e != nil || leaseState != "expired" {
+		t.Fatalf("session lease state=%s err=%v", leaseState, e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT reservation_state FROM ovl_unified_capacity_reservations WHERE session_uuid=?`, expiredReq.SessionUUID).Scan(&reservationState); e != nil || reservationState != "expired" {
+		t.Fatalf("reservation state=%s err=%v", reservationState, e)
+	}
+	repeatedExpiry, e := store.ExpireLeases(ctx, leaseNow.Add(2*time.Second), 100)
+	if e != nil || repeatedExpiry.SessionsExpired != 0 || repeatedExpiry.ReservationsExpired != 0 {
+		t.Fatalf("expiry was not idempotent: %+v %v", repeatedExpiry, e)
+	}
+	if _, e = store.ApplyEvent(ctx, Event{NodeUUID: nodeUUID, EventKey: digest("lease-late-interim"), SessionUUID: leaseSession, Protocol: OpenVPN, ExternalSessionID: "lease-session", UserID: leaseUser, Username: "unified-integration-user", Type: Interim, EventTime: leaseNow.Unix() + 3, ReceivedAt: leaseNow.Unix() + 3, PayloadSHA256: digest("lease-late-payload")}); e != ErrSessionStopped {
+		t.Fatalf("expired session accepted late Interim: %v", e)
+	}
 	got, err = store.ApplyEvent(ctx, start)
 	if err != nil || !got.Duplicate {
 		t.Fatalf("duplicate Start: %+v %v", got, err)
+	}
+	newStartIdentity := start
+	newStartIdentity.EventKey = digest(nodeUUID + "|start-with-new-event-id")
+	newStartIdentity.PayloadSHA256 = digest("start-with-new-event-id")
+	if _, err = store.ApplyEvent(ctx, newStartIdentity); err != ErrSessionAlreadyStarted {
+		t.Fatalf("new Start event key must not replay an existing session Start: %v", err)
 	}
 	conflictingRetry := start
 	conflictingRetry.PayloadSHA256 = digest("changed-payload-with-same-event-key")

@@ -128,6 +128,53 @@ func (s Store) ReleaseReservation(ctx context.Context, userID uint64, sessionUUI
 	return tx.Commit()
 }
 
+// LeaseExpiryResult reports bounded, idempotent cleanup of expired shadow
+// sessions and pending capacity reservations. Expiry is based on the stored
+// lease deadline, never on a worker's local iteration timing.
+type LeaseExpiryResult struct {
+	SessionsExpired     int64
+	ReservationsExpired int64
+}
+
+// ExpireLeases marks at most batchSize expired sessions and pending
+// reservations in one transaction. It is safe to run repeatedly. It does not
+// delete rows, alter legacy accounting, or affect live authentication.
+func (s Store) ExpireLeases(ctx context.Context, now time.Time, batchSize uint32) (LeaseExpiryResult, error) {
+	if err := s.check(); err != nil {
+		return LeaseExpiryResult{}, err
+	}
+	if now.IsZero() || batchSize == 0 || batchSize > 10000 {
+		return LeaseExpiryResult{}, ErrInvalidRequest
+	}
+	cutoff := now.Unix()
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return LeaseExpiryResult{}, err
+	}
+	defer tx.Rollback()
+	var result LeaseExpiryResult
+	res, err := tx.ExecContext(ctx, `UPDATE ovl_unified_shadow_sessions SET state='expired',stopped_at=lease_expires_at WHERE state='active' AND lease_expires_at IS NOT NULL AND lease_expires_at<=? ORDER BY lease_expires_at,session_uuid LIMIT ?`, cutoff, batchSize)
+	if err != nil {
+		return LeaseExpiryResult{}, fmt.Errorf("expire shadow session leases: %w", err)
+	}
+	result.SessionsExpired, err = res.RowsAffected()
+	if err != nil {
+		return LeaseExpiryResult{}, err
+	}
+	res, err = tx.ExecContext(ctx, `UPDATE ovl_unified_capacity_reservations SET reservation_state='expired' WHERE reservation_state='pending' AND lease_expires_at<=? ORDER BY lease_expires_at,reservation_uuid LIMIT ?`, cutoff, batchSize)
+	if err != nil {
+		return LeaseExpiryResult{}, fmt.Errorf("expire pending capacity reservations: %w", err)
+	}
+	result.ReservationsExpired, err = res.RowsAffected()
+	if err != nil {
+		return LeaseExpiryResult{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return LeaseExpiryResult{}, fmt.Errorf("commit lease expiry batch: %w", err)
+	}
+	return result, nil
+}
+
 // ApplyEvent atomically writes the unified session and node-scoped event ledger.
 // A Start also commits its pending reservation in the same transaction.
 func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
@@ -145,6 +192,18 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		return EventResult{}, err
 	}
 	defer tx.Rollback()
+	if e.Type == Start {
+		// Acquire the same user guard as ReserveCapacity before the first
+		// consistent read. Under REPEATABLE READ a snapshot taken before
+		// waiting would hide another sender's just-committed Start.
+		if _, err = tx.ExecContext(ctx, `INSERT INTO ovl_unified_user_guards(user_id) VALUES (?) ON DUPLICATE KEY UPDATE lock_version=lock_version+1`, e.UserID); err != nil {
+			return EventResult{}, err
+		}
+		var lockVersion uint64
+		if err = tx.QueryRowContext(ctx, `SELECT lock_version FROM ovl_unified_user_guards WHERE user_id=? FOR UPDATE`, e.UserID).Scan(&lockVersion); err != nil {
+			return EventResult{}, err
+		}
+	}
 	var nodeStatus, serverStatus string
 	var mappedServer sql.NullString
 	if err = tx.QueryRowContext(ctx, `SELECT n.status,n.server_uuid,s.status FROM ovl_nodes n JOIN ovl_server_registry s ON s.server_uuid=n.server_uuid WHERE n.node_uuid=?`, e.NodeUUID).Scan(&nodeStatus, &mappedServer, &serverStatus); err != nil {
@@ -169,9 +228,8 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		if err = tx.QueryRowContext(ctx, `SELECT state FROM ovl_unified_shadow_sessions WHERE session_uuid=?`, e.SessionUUID).Scan(&priorState); err != nil {
 			return EventResult{}, err
 		}
-		if err = tx.Commit(); err != nil {
-			return EventResult{}, err
-		}
+		// Deferred rollback releases the lock and discards any guard
+		// version increment for this already-applied observation.
 		return EventResult{Duplicate: true, State: priorState}, nil
 	} else if !errors.Is(priorErr, sql.ErrNoRows) {
 		return EventResult{}, priorErr
@@ -190,10 +248,22 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		if reservedUser != e.UserID {
 			return EventResult{}, ErrSessionIdentity
 		}
+		// A session UUID represents one connection epoch. Once its Start has
+		// been applied, a different event key must not replay Start as if it
+		// were an Interim and silently add counter deltas a second time. Exact
+		// retries were handled by the event-ledger check above.
+		var existingSession string
+		existingErr := tx.QueryRowContext(ctx, `SELECT session_uuid FROM ovl_unified_shadow_sessions WHERE session_uuid=? FOR UPDATE`, e.SessionUUID).Scan(&existingSession)
+		if existingErr == nil {
+			return EventResult{}, ErrSessionAlreadyStarted
+		}
+		if !errors.Is(existingErr, sql.ErrNoRows) {
+			return EventResult{}, existingErr
+		}
 		if reservationState != "pending" || reservationExpiry <= e.ReceivedAt {
 			return EventResult{}, ErrReservationClosed
 		}
-		sessionKey, _ := SessionKey(e.NodeUUID, e.Protocol, e.ExternalSessionID)
+		sessionKey, _ := SessionKeyForIdentity(e.NodeUUID, e.Protocol, e.ExternalSessionID, e.SessionUUID)
 		_, err = tx.ExecContext(ctx, `INSERT INTO ovl_unified_shadow_sessions(session_uuid,session_key,user_id,username,protocol,server_uuid,node_uuid,external_session_id,state,started_at,last_seen_at,lease_expires_at,last_input_bytes,last_output_bytes,total_input_bytes,total_output_bytes,source_event_key) VALUES (?,?,?,?,?,?,?,?,'active',?,?,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE session_uuid=session_uuid`, e.SessionUUID, sessionKey, e.UserID, e.Username, string(e.Protocol), serverUUID, e.NodeUUID, e.ExternalSessionID, e.EventTime, e.EventTime, e.EventTime+int64(e.LeaseTTL.Seconds()), e.InputBytes, e.OutputBytes, e.InputBytes, e.OutputBytes, e.EventKey)
 		if err != nil {
 			return EventResult{}, err
@@ -216,10 +286,17 @@ func (s Store) ApplyEvent(ctx context.Context, e Event) (EventResult, error) {
 		return EventResult{}, ErrSessionStopped
 	}
 	stale := e.EventTime < lastSeen
-	result := EventResult{Stale: stale, State: state}
+	leaseElapsed := lease.Valid && e.ReceivedAt > lease.Int64
+	result := EventResult{Stale: stale || (leaseElapsed && e.Type != Stop), State: state}
 	status := "applied"
 	errorCode := any(nil)
-	if stale && e.Type != Stop {
+	if leaseElapsed && e.Type != Stop {
+		// A delayed heartbeat/interim cannot resurrect a lease that had
+		// already expired when OpenGate received it, even if the expiry
+		// worker has not yet transitioned the row to expired.
+		status = "quarantined"
+		errorCode = "event_after_lease_expiry"
+	} else if stale && e.Type != Stop {
 		status = "quarantined"
 		errorCode = "stale_event"
 	}

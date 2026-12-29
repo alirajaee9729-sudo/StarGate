@@ -11,6 +11,7 @@ var ErrInvalidRadiusAccounting = errors.New("invalid RADIUS accounting record")
 
 type Record struct {
 	Protocol        accounting.Protocol
+	EndpointUUID    string // trusted registry identity; required by registry-bound mapping
 	SessionID       string
 	SourceEventID   string
 	Username        string

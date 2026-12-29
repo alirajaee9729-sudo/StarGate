@@ -41,3 +41,21 @@ func TestRejectsInvalidNodeAndNonce(t *testing.T) {
 		t.Fatalf("expected identity error, got %v", err)
 	}
 }
+
+func TestRejectsMaxInt64TimestampWithoutOverflow(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const node = "123e4567-e89b-42d3-a456-426614174000"
+	now := time.Unix(1800000000, 0)
+	const extreme = int64(1<<63 - 1)
+	nonce := "nonce_0123456789abcdef"
+	signature, err := Sign(priv, node, extreme, nonce, []byte("{}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(pub, node, extreme, nonce, []byte("{}"), signature, now, DefaultClockSkew); !errors.Is(err, ErrInvalidTimestamp) {
+		t.Fatalf("extreme timestamp bypassed clock-skew check: %v", err)
+	}
+}

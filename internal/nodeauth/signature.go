@@ -50,11 +50,12 @@ func Verify(publicKey ed25519.PublicKey, nodeUUID string, timestamp int64, nonce
 	if skew <= 0 {
 		skew = DefaultClockSkew
 	}
-	delta := now.Unix() - timestamp
-	if delta < 0 {
-		delta = -delta
-	}
-	if time.Duration(delta)*time.Second > skew {
+	nowUnix := now.Unix()
+	// Compare against bounded endpoints instead of subtracting attacker-
+	// controlled int64 timestamps: subtraction/absolute-value can overflow
+	// for MinInt64 and incorrectly admit an out-of-window signed request.
+	windowSeconds := int64(skew / time.Second)
+	if timestamp < nowUnix-windowSeconds || timestamp > nowUnix+windowSeconds {
 		return ErrInvalidTimestamp
 	}
 	msg, err := Message(nodeUUID, timestamp, nonce, body)

@@ -1,9 +1,13 @@
 package nodeagent
 
 import (
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func spoolTestEvent(id string, eventTime int64) UnifiedEvent {
@@ -82,6 +86,128 @@ func TestUnifiedSpoolEnqueueIsIdempotentAndDetectsConflict(t *testing.T) {
 	}
 }
 
+func TestUnifiedSpoolStatusReportsQueueAgeAndCapacity(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174069", 900)
+	event.EventTime = 1000
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := NewUnifiedSpoolWithLimits(dir, SpoolLimits{MaxBytes: int64(len(payload)), MaxEvents: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatal(err)
+	}
+	status, err := spool.Status(time.Unix(1100, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.QueuedEvents != 1 || status.QueuedBytes != int64(len(payload)) {
+		t.Fatalf("wrong queue usage: %+v", status)
+	}
+	if status.OldestEventTime != 1000 || status.OldestEventAge != 100*time.Second {
+		t.Fatalf("wrong oldest age: %+v", status)
+	}
+	if status.EventCapacityPct != 50 || status.ByteCapacityPct != 100 || !status.NearCapacity {
+		t.Fatalf("wrong pressure metrics: %+v", status)
+	}
+}
+
+func TestUnifiedSpoolStatusIsReadOnlyAndPreservesCrashArtifact(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	spool, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(dir, ".pending-preserve-for-recovery")
+	if err := os.WriteFile(tmp, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.Status(time.Unix(1000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); err != nil {
+		t.Fatalf("status mutated crash artifact: %v", err)
+	}
+	if _, err := spool.Pending(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("pending recovery did not clean temp: %v", err)
+	}
+}
+
+func TestUnifiedSpoolStatusClampsFutureSourceTimestampAge(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174068", 901)
+	event.EventTime = 2000
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatal(err)
+	}
+	status, err := spool.Status(time.Unix(1000, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.OldestEventAge != 0 {
+		t.Fatalf("future source timestamp produced negative age: %+v", status)
+	}
+}
+
+func TestUnifiedSpoolCapacityLimitsFailClosedAndAllowIdempotentRetry(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	first := spoolTestEvent("323e4567-e89b-42d3-a456-426614174070", 970)
+	second := spoolTestEvent("323e4567-e89b-42d3-a456-426614174071", 971)
+	firstBytes, err := json.Marshal(first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	spool, err := NewUnifiedSpoolWithLimits(dir, SpoolLimits{MaxBytes: int64(len(firstBytes)), MaxEvents: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Enqueue(first); err != nil {
+		t.Fatal(err)
+	}
+	// Exact retry remains successful even when the queue is at capacity.
+	if err := spool.Enqueue(first); err != nil {
+		t.Fatalf("idempotent retry rejected at capacity: %v", err)
+	}
+	if err := spool.Enqueue(second); !errors.Is(err, ErrSpoolFull) {
+		t.Fatalf("event limit not enforced: %v", err)
+	}
+	events, used, err := spool.Usage()
+	if err != nil || events != 1 || used != int64(len(firstBytes)) {
+		t.Fatalf("unexpected usage: events=%d bytes=%d err=%v", events, used, err)
+	}
+	if _, err := spool.Pending(); err != nil {
+		t.Fatalf("capacity rejection damaged existing event: %v", err)
+	}
+}
+
+func TestUnifiedSpoolByteLimitIndependentOfEventLimit(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	first := spoolTestEvent("323e4567-e89b-42d3-a456-426614174072", 972)
+	second := spoolTestEvent("323e4567-e89b-42d3-a456-426614174073", 973)
+	firstBytes, _ := json.Marshal(first)
+	secondBytes, _ := json.Marshal(second)
+	spool, err := NewUnifiedSpoolWithLimits(dir, SpoolLimits{MaxBytes: int64(len(firstBytes) + len(secondBytes) - 1), MaxEvents: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Enqueue(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Enqueue(second); !errors.Is(err, ErrSpoolFull) {
+		t.Fatalf("byte limit not enforced: %v", err)
+	}
+}
+
 func TestUnifiedSpoolFailsClosedOnCorruptEntry(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "spool")
 	spool, err := NewUnifiedSpool(dir)
@@ -130,6 +256,116 @@ func TestUnifiedSpoolOrdersLifecycleEventsAtSameTimestamp(t *testing.T) {
 	}
 }
 
+func TestUnifiedSpoolConcurrentEnqueueAndAckRemainConsistent(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174060", 960)
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatal(err)
+	}
+	start := make(chan struct{})
+	results := make(chan error, 2)
+	go func() { <-start; results <- spool.Enqueue(event) }()
+	go func() { <-start; results <- spool.Ack(event) }()
+	close(start)
+	for i := 0; i < 2; i++ {
+		if err := <-results; err != nil {
+			t.Fatalf("concurrent mutation failed: %v", err)
+		}
+	}
+	pending, err := spool.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) > 1 {
+		t.Fatalf("concurrent mutation produced duplicates: %+v", pending)
+	}
+	if len(pending) == 1 && pending[0] != event {
+		t.Fatalf("concurrent mutation changed payload: %+v", pending[0])
+	}
+}
+
+func TestUnifiedSpoolPendingCleansCrashLeftTemporaryFiles(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	spool, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := filepath.Join(dir, ".pending-crash-leftover")
+	if err := os.WriteFile(tmp, []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.Pending(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(tmp); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("temporary file not cleaned: %v", err)
+	}
+}
+
+func TestUnifiedSpoolAckRejectsChangedStoredPayload(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event := spoolTestEvent("323e4567-e89b-42d3-a456-426614174050", 950)
+	if err := spool.Enqueue(event); err != nil {
+		t.Fatal(err)
+	}
+	changed := event
+	changed.InputBytes++
+	data, err := json.Marshal(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(spool.eventPath(event), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := spool.Ack(event); !errors.Is(err, ErrSpoolConflict) {
+		t.Fatalf("Ack accepted mismatched stored payload: %v", err)
+	}
+	pending, err := spool.Pending()
+	if err != nil || len(pending) != 1 || pending[0].InputBytes != changed.InputBytes {
+		t.Fatalf("changed event was deleted or lost: %+v %v", pending, err)
+	}
+}
+
+func TestUnifiedSpoolKeepsSessionLifecycleWhenSourceClockRegresses(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := spoolTestEvent("323e4567-e89b-42d3-a456-426614174040", 900)
+	start := base
+	start.Type = "start"
+	start.EventTime = 1000
+	start.InputBytes, start.OutputBytes = 0, 0
+	interim := base
+	interim.EventID = "323e4567-e89b-42d3-a456-426614174041"
+	interim.Type = "interim"
+	interim.EventTime = 900 // source clock regressed after Start
+	interim.InputBytes, interim.OutputBytes = 10, 20
+	stop := base
+	stop.EventID = "323e4567-e89b-42d3-a456-426614174042"
+	stop.Type = "stop"
+	stop.EventTime = 800 // Stop timestamp is even earlier
+	stop.InputBytes, stop.OutputBytes = 12, 22
+	for _, event := range []UnifiedEvent{stop, interim, start} {
+		if err := spool.Enqueue(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := spool.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 3 || pending[0].Type != "start" || pending[1].Type != "interim" || pending[2].Type != "stop" {
+		t.Fatalf("clock regression broke lifecycle order: %+v", pending)
+	}
+}
+
 func TestUnifiedSpoolDrainLockIsExclusiveAndReleasable(t *testing.T) {
 	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
 	if err != nil {
@@ -171,10 +407,16 @@ func TestUnifiedSpoolUsesPrivatePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 1 {
-		t.Fatalf("unexpected spool entries: %d", len(entries))
+	var eventFiles []string
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".json") {
+			eventFiles = append(eventFiles, entry.Name())
+		}
 	}
-	info, err = os.Stat(filepath.Join(dir, entries[0].Name()))
+	if len(eventFiles) != 1 {
+		t.Fatalf("unexpected event files: %d", len(eventFiles))
+	}
+	info, err = os.Stat(filepath.Join(dir, eventFiles[0]))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,5 +524,71 @@ func TestUnifiedSpoolIgnoresIncompleteTemporaryFileAfterCrash(t *testing.T) {
 	pending, err = spool.Pending()
 	if err != nil || len(pending) != 1 || pending[0].EventID != event.EventID {
 		t.Fatalf("valid event did not recover alongside stale temp file: pending=%+v err=%v", pending, err)
+	}
+}
+
+func TestUnifiedSpoolOrdersSameTimeInterimsByCumulativeCounters(t *testing.T) {
+	spool, err := NewUnifiedSpool(filepath.Join(t.TempDir(), "spool"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := spoolTestEvent("323e4567-e89b-42d3-a456-426614174020", 700)
+	low := base
+	low.EventID = "323e4567-e89b-42d3-a456-426614174029"
+	low.InputBytes, low.OutputBytes = 10, 20
+	high := base
+	high.EventID = "323e4567-e89b-42d3-a456-426614174021"
+	high.InputBytes, high.OutputBytes = 30, 40
+	for _, event := range []UnifiedEvent{high, low} {
+		if err := spool.Enqueue(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pending, err := spool.Pending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pending) != 2 || pending[0].InputBytes != 10 || pending[1].InputBytes != 30 {
+		t.Fatalf("same-time interim counters ordered by event ID, not monotonic counters: %+v", pending)
+	}
+}
+
+func TestUnifiedSpoolDrainLockRejectsSymlink(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	spool, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, ".drain.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.acquireDrainLock(); err != ErrInvalidSpoolLockPath {
+		t.Fatalf("symlink lock error=%v, want ErrInvalidSpoolLockPath", err)
+	}
+	data, err := os.ReadFile(target)
+	if err != nil || string(data) != "keep" {
+		t.Fatalf("outside target changed: %q, %v", data, err)
+	}
+}
+
+func TestUnifiedSpoolDrainLockRejectsHardlink(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "spool")
+	spool, err := NewUnifiedSpool(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(t.TempDir(), "outside")
+	if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(target, filepath.Join(dir, ".drain.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := spool.acquireDrainLock(); err != ErrInvalidSpoolLockPath {
+		t.Fatalf("hardlink lock error=%v, want ErrInvalidSpoolLockPath", err)
 	}
 }

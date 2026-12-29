@@ -62,3 +62,27 @@ func TestCounterDeltaHandlesCounterReset(t *testing.T) {
 		t.Fatalf("reset delta=%d", got)
 	}
 }
+
+func TestSessionKeyForIdentitySeparatesEndpointScopedSessionUUIDs(t *testing.T) {
+	const node = testUUID
+	const sessionA = "123e4567-e89b-42d3-a456-426614174098"
+	const sessionB = "123e4567-e89b-42d3-a456-426614174097"
+	first, err := SessionKeyForIdentity(node, OCserv, "same-acct-session-id", sessionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := SessionKeyForIdentity(node, OCserv, "same-acct-session-id", sessionB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second {
+		t.Fatal("different endpoint-scoped session UUIDs collided on session_key")
+	}
+	retry, err := SessionKeyForIdentity(node, OCserv, "same-acct-session-id", sessionA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if retry != first {
+		t.Fatal("same session identity did not produce stable session_key")
+	}
+}

@@ -63,11 +63,11 @@ performed; no client rows were read or printed and no files were changed.
 
 ## Deployment state
 
-This is a pure mapper, not an executable poller. It has no file reader, status
-path, timer, spool integration, sender, or service unit. GER1's status source
-is now configured and verified as format 3, following the separately recorded
-approved migration below. GER2 remains on legacy format 1 and requires its own
-approval and backup. No producer was run against a live server.
+This is a pure mapper, not an executable poller. It has no timer, spool
+integration, sender, or service unit. GER1 was migrated to status format 3
+under the separately recorded approval below. A later read-only check on
+2026-12-29 also observed GER2 running format 3. Both live status files now
+match the parser format; no producer was run against either live server.
 
 
 ## GER1 status format 3 migration — 2026-12-28
@@ -98,8 +98,10 @@ does not deploy or run the producer. No status reader, poller, timer, Agent,
 spool write, event sender, lifecycle inference, RADIUS, Redis, database, or
 quota path was enabled or changed. The service restart may have interrupted
 existing VPN connections; post-restart service and listener checks passed.
-GER2 remains unchanged on legacy format 1 and requires its own separate
-approval and backup before migration.
+At the time of this GER1-only change, GER2 remained on format 1. A later
+read-only check on 2026-12-29 observed GER2 on format 3; that later state
+was not produced by this GER1 migration and no GER2 configuration change
+was made in that operation.
 
 
 ## Bounded status-file reader — 2026-12-28
@@ -152,3 +154,362 @@ inference or filesystem writes. Empty snapshots map to zero observations and
 never imply Stop. The CLI has been tested with synthetic procfs/status fixtures;
 it has not been run against the live GER1 or GER2 status files and is not
 installed or scheduled on either node.
+
+## Deterministic lifecycle reducer — 2026-12-29
+
+Added `BuildLifecycleBatch` as a pure, offline state transition over a caller-
+persisted `LifecycleCheckpoint`. The reducer emits Start on the first complete
+snapshot containing a connection, then Interim observations on subsequent
+snapshots. It emits Stop only after a configurable number (1–10) of complete
+snapshots omit that connection and the last-seen age remains within a bounded
+1–3600 second gap. Stop retains the last actually observed counters and uses
+the last observed event time; it does not invent a disconnect timestamp or
+final byte counters.
+
+The checkpoint records immutable node UUID, daemon epoch, last snapshot time,
+a canonical snapshot digest, and per-session last-seen/counter/miss state.
+Exact retries of an already committed snapshot are no-ops; changed content at
+the same timestamp and time regressions fail closed. Client row order is
+canonicalized for the digest. A daemon epoch change is explicitly rejected
+and requires a separate recovery/reconciliation decision; old sessions are
+not silently closed or re-keyed.
+
+This reducer is not wired into the CLI, timer, status-file poller, spool,
+sender, Agent, or production service. The checkpoint must eventually be
+persisted atomically with the corresponding event outbox before any delivery
+integration is considered. No live OpenVPN source, server, configuration,
+database, RADIUS, Redis, quota, or authentication path was changed.
+
+Verification: targeted `go test -race ./internal/adapters/openvpn`, full
+`go test ./...`, `go vet ./...`, and `git diff --check` passed. Tests cover
+Start/Interim transitions, duplicate retry, two-snapshot Stop threshold,
+reappearance resetting misses, epoch changes, and time regression.
+
+## Durable lifecycle checkpoint + spool handoff — 2026-12-29
+
+Added `LifecycleStore`, a local/offline coordinator that serializes snapshot
+processing with an exclusive `flock`, loads a strict checkpoint, runs the pure
+lifecycle reducer, durably enqueues resulting events through the existing
+`nodeagent.UnifiedSpool`, then atomically writes the new checkpoint using a
+0600 temporary file, file fsync, rename, and directory fsync. The ordering is
+intentional: if a process crashes after event enqueue but before checkpoint
+commit, replay regenerates the same deterministic EventIDs and the spool's
+idempotent Enqueue accepts identical payloads without creating duplicates.
+
+Checkpoint files and lock files are permission-restricted; symlink lock paths
+and non-regular lock files fail closed. The coordinator is not wired to the
+OpenVPN status poller, CLI, timer, service, sender, or production paths. It
+only provides the persistence boundary for a future separately approved
+integration. No live spool directory was opened or written.
+
+Verification: race-enabled OpenVPN adapter tests, full Go test suite, full
+`go vet`, and `git diff --check` passed. Tests exercise durable enqueue,
+checkpoint loss/replay, duplicate prevention, and exact snapshot retry.
+
+## Lifecycle hardening follow-up — 2026-12-29
+
+A correctness review tightened the lifecycle persistence boundary:
+
+- OpenVPN Start event time now uses the source `Connected Since (time_t)`
+  value, rather than the later status-snapshot time. Interim continues to use
+  the source snapshot time; Stop uses the last actually observed snapshot time.
+- Checkpoint reads use `Lstat` and reject symlinks, non-regular files,
+  oversized files, permissive file modes, unknown JSON fields, and trailing
+  JSON values. Persisted session entries are validated before use.
+- The store no longer changes permissions on an existing parent directory;
+  only checkpoint and lock files are created with restrictive permissions.
+- Concurrent processing of the same snapshot is serialized across goroutines
+  and processes; an eight-worker race test confirms exactly one event is
+  generated and queued.
+
+Verification: `go test -race ./internal/adapters/openvpn`, `go test ./...`,
+`go vet ./...`, and `git diff --check` all passed. These remain offline tests;
+no live spool, producer, agent, or VPN service was touched.
+
+## Crash-window verification — 2026-12-29
+
+Added a deterministic fault-injection test at the exact handoff boundary:
+`UnifiedSpool.Enqueue` succeeds and fsyncs the event, then checkpoint commit is
+forced to fail. The next Process call replays the same snapshot, regenerates
+an identical EventID, and the spool retains exactly one event. This validates
+the intended enqueue-before-checkpoint crash recovery rather than merely
+simulating checkpoint loss after a completed operation.
+
+Final verification for this increment: `go test -race ./internal/adapters/openvpn`,
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+
+## Unified schema and endpoint-collision audit — 2026-12-29
+
+Read-only inspection of OpenGate's live InnoDB definitions confirmed the
+shadow session and decision tables exist, but the repository's migration 009
+created the event ledger with a foreign key to `ovl_unified_shadow_sessions`
+without creating that table first. Migration 009 is now self-contained and
+creates both shadow tables before the event ledger. The DDL mirrors the
+observed live table definitions; it has not been applied to any server.
+
+The RADIUS endpoint-scope review also exposed a second collision point:
+`ovl_unified_shadow_sessions.session_key` was derived only from Node UUID,
+protocol and external Session ID. Two OCserv endpoints on the same node could
+therefore still collide after receiving distinct endpoint-scoped Session
+UUIDs. Added `SessionKeyForIdentity`, which additionally includes the
+immutable Session UUID, and changed both Unified SQL store copies to use it.
+The legacy external Session ID remains unchanged and visible for audit.
+
+Verification: race-enabled tests for both Unified Session packages, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+No database DDL was executed and no production data or authentication path was
+changed.
+
+## Node request timestamp overflow hardening — 2026-12-29
+
+End-to-end authentication review found that `nodeauth.Verify` computed an
+absolute timestamp delta by subtracting an attacker-controlled signed int64.
+A sufficiently large positive timestamp could overflow subtraction and
+absolute-value handling, potentially bypassing the clock-skew check if the
+request carried a valid signature. Verification now compares the timestamp
+directly against bounded `[now-skew, now+skew]` endpoints, avoiding arithmetic
+on the untrusted difference. Added a regression test with MaxInt64. Race tests
+for nodeauth and both shadow API copies, full `go test -race -count=1 ./...`,
+`go vet ./...`, and `git diff --check` all passed. No live endpoint or key was
+changed.
+
+## Shadow API fail-closed regression coverage — 2026-12-29
+
+Added mirrored tests to both Unified Shadow API copies proving that a Redis
+nonce-store outage returns service unavailable and never reaches the event
+store, and that a failed observed-Start reservation never proceeds to ApplyEvent.
+These verify that replay protection and the observation reservation are hard
+preconditions rather than best-effort controls. Race tests for both API
+packages, full `go test -race -count=1 ./...`, `go vet ./...`, and
+`git diff --check` passed. SQL integration tests remain opt-in and were not
+run because no isolated `OVL_TEST_MYSQL_DSN` was supplied; no production DB
+was used for writes.
+
+## Session Start epoch guard — 2026-12-29
+
+SQL review found that an already-created session could accept a second Start
+with a different Event ID. Exact retries were idempotent through the event
+ledger, but a new Event ID could fall through to the ordinary counter update
+path and be treated like an Interim. Since Session UUID identifies one
+connection epoch, ApplyEvent now rejects any second Start for an existing
+session UUID with `ErrSessionAlreadyStarted`; exact same-event retries still
+return Duplicate before this guard. Mirrored the change in both SQL store
+copies and added an integration regression case to both integration suites.
+
+Verification: race tests for both unifiedsession packages, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+The SQL integration suite was not executed: `OVL_TEST_MYSQL_DSN` is absent,
+so no live database was substituted. No production DB was written.
+
+## Bounded lease expiry worker — 2026-12-29
+
+Added `Store.ExpireLeases` to both Unified Session SQL store copies. It
+atomically expires a bounded batch of active shadow sessions whose stored
+lease deadline has passed and pending capacity reservations whose reservation
+lease has passed. Session rows are retained (not deleted), `stopped_at` is set
+to the lease deadline, and expired sessions are rejected by subsequent event
+application through the existing stopped/expired state guard. Repeated runs
+are idempotent and the batch size is validated (1..10000).
+
+Mirrored SQL integration coverage now creates an active session with a short
+lease and a separate pending reservation, runs the expiry worker, checks both
+state transitions, repeats the worker to prove idempotency, and verifies a
+late Interim cannot revive an expired session. These SQL integration tests
+were added but skipped in this environment because `OVL_TEST_MYSQL_DSN` is
+not configured. Race-enabled Go package tests, full `go test -race -count=1
+./...`, `go vet ./...`, and `git diff --check` passed. No live DB or service was
+modified, and no scheduler or production worker was installed.
+
+## Late heartbeat / interim lease resurrection guard — 2026-12-29
+
+Heartbeat ordering audit found that `GREATEST(lease_expires_at, event_time +
+TTL)` alone did not prevent a delayed event from extending a lease after its
+stored deadline if the expiry worker had not yet run. ApplyEvent now compares
+server-side `ReceivedAt` with the locked session's persisted lease deadline.
+A Heartbeat or Interim received after that deadline is recorded as
+`quarantined` with `event_after_lease_expiry`; it cannot renew the lease or
+update counters. Stop remains allowed to close the record without using stale
+counters. Mirrored integration tests assert the late Heartbeat is quarantined
+before the expiry worker runs. Race tests for both SQL store packages, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+SQL integration remains unexecuted without an isolated `OVL_TEST_MYSQL_DSN`.
+No production database, Agent, scheduler, or live VPN path was touched.
+
+## WireGuard Start retry recovery — 2026-12-29
+
+Reconnect/recovery audit found that `StartEpoch` checked for an already-active
+peer before checking the durable outbox event identity. After a successful
+Start transaction, an identical retry (for example after the caller lost the
+acknowledgement) therefore returned `ErrActiveEpochExists` instead of
+idempotent success. StartEpoch now checks the existing outbox Event ID first:
+matching epoch and payload hash return success; a changed payload or epoch
+returns `ErrEpochConflict`; only a genuinely new Start reaches the active-peer
+guard. Added regression tests for exact retry, changed-payload conflict, and
+new-epoch active-peer rejection. WireGuard epoch, WireGuard adapter, and
+OpenVPN adapter race tests, full `go test -race -count=1 ./...`, `go vet ./...`,
+and `git diff --check` passed. No live WireGuard configuration or producer
+was activated.
+
+## OpenVPN cumulative counter regression guard — 2026-12-29
+
+OpenVPN lifecycle snapshot review found that a session already present in the
+checkpoint could emit a new Interim even if its cumulative Bytes Received or
+Bytes Sent value decreased. That could turn a daemon/status reset or malformed
+snapshot into an invalid accounting delta. BuildLifecycleBatch now rejects
+any RX or TX counter regression for an existing connection epoch with
+`ErrOpenVPNLifecycleCounterRegression`; it does not clamp counters or infer a
+reset. Added independent RX and TX regression tests. OpenVPN, WireGuard epoch,
+and Node Agent race tests, full `go test -race -count=1 ./...`, `go vet ./...`,
+and `git diff --check` passed. No live OpenVPN daemon, status hook, producer,
+spool sender, or service was changed.
+
+## OpenVPN partial spool enqueue recovery — 2026-12-29
+
+Extended LifecycleStore's package-private test seams to inject an enqueue
+failure. Added a regression test with a two-client snapshot where the first
+Start is durably enqueued and the second enqueue fails. On retry, the first
+Start is accepted as an identical spool event, the second is newly enqueued,
+and the spool contains exactly two unique Event IDs. This validates the
+important crash boundary between per-event durable enqueue and checkpoint
+commit, not just the later checkpoint-save failure case. Targeted OpenVPN and
+Node Agent race tests, full `go test -race -count=1 ./...`, `go vet ./...`, and
+`git diff --check` passed. No live producer, sender, OpenVPN hook, or service
+was activated.
+
+## Unified spool lifecycle ordering under source clock regression — 2026-12-29
+
+Ordering audit found that Pending sorted all events by EventTime before
+lifecycle rank. A source clock regression could therefore place a Stop before
+the Start for the same Session UUID, causing the receiver to see an
+unrecoverable lifecycle inversion. Pending now orders events within each
+session by lifecycle rank first (Start, Interim, Heartbeat, Stop), then by
+cumulative RX/TX counters, then EventTime and Event ID. Events belonging to
+different sessions remain ordered by EventTime and Session UUID. Added a
+regression test with Start at t=1000, Interim at t=900, and Stop at t=800;
+Pending still emits Start → Interim → Stop. Node Agent race tests, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+No live spool, Agent, sender, or service was modified.
+
+## Unified spool ACK payload binding — 2026-12-29
+
+ACK audit found that `Ack(event)` validated the caller's event and then
+removed the queue file by Event ID without verifying that the on-disk payload
+was still byte-for-byte the event that had been sent and acknowledged. A
+changed/replaced queue entry could therefore be deleted using a stale ACK
+object. Ack now verifies the target is a regular non-symlink file and compares
+its stored JSON bytes with the exact event payload before unlinking; mismatch
+returns `ErrSpoolConflict` and preserves the file. Added a regression test
+that replaces the stored payload under the same Event ID and proves stale ACK
+cannot delete it. Targeted Node Agent race tests, full `go test -race -count=1
+./...`, `go vet ./...`, and `git diff --check` passed. Existing response-loss
+retry test also remains green: same Event ID is retried and only a positive
+`observation_only=true` acknowledgement permits removal. No live sender or
+spool was touched.
+
+## Unified spool mutation serialization and crash-temp cleanup — 2026-12-29
+
+Enqueue and ACK previously had no common cross-process mutation lock. A retry
+could observe an existing event while a concurrent ACK removed it, leaving a
+lost enqueue. Added a dedicated `.spool.lock` flock around Enqueue, Pending
+recovery and Ack (separate from the single-drainer lock, so producers can
+still enqueue during delivery). Pending now removes crash-left `.pending-*`
+regular files while holding the mutation lock and fsyncs the directory; it
+fails closed on non-regular temp entries. Added concurrent Enqueue/Ack and
+crash-left temp cleanup tests. Targeted Node Agent race tests, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+No live spool or sender was activated.
+
+## Unified spool capacity and backpressure — 2026-12-29
+
+Added hard durable-queue limits to UnifiedSpool: default 512 MiB and 100,000
+events, with an explicit constructor for controlled custom limits. Enqueue
+checks the existing Event ID/payload first so exact retries remain idempotent
+even at capacity; new events fail closed with `ErrSpoolFull` when either byte
+or event-count limit would be exceeded. No queued event is evicted and ACK
+semantics are unchanged. Added a lock-protected Usage method and tests for
+event-count and byte limits, usage reporting, preservation of existing data,
+and successful idempotent retry at capacity. Targeted Node Agent race tests,
+full `go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check`
+passed. Defaults are code-level safeguards only; no live Agent or spool path
+was configured or activated.
+
+## Unified spool observability snapshot — 2026-12-29
+
+Added a read-only `Status(now)` snapshot exposing durable queued event count,
+queued bytes, oldest source EventTime and age, configured limits, byte/event
+capacity percentages, and a near-capacity flag at 80%. The clock is explicit
+for deterministic monitoring/tests. Age is clamped at zero for future source
+timestamps because source clocks may regress or be skewed; the oldest source
+time is reported separately and is not represented as a trusted wall-clock
+arrival time. Added tests for queue usage, age, 80% threshold, full byte
+capacity, and future timestamp handling. Targeted Node Agent race tests, full
+`go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check` passed.
+This is a library observability surface only; no metrics endpoint, exporter,
+alert rule, or live Agent was wired or activated.
+
+## Offline Node Agent spool-status CLI — 2026-12-29
+
+Exposed the existing spool pressure snapshot through a dedicated
+`ovl-node-agent spool-status --spool-dir <path>` command. It needs no agent
+configuration, private key, network access, or delivery action; it emits one
+JSON status object. Exit status is 0 for normal pressure, 3 when the 80%
+near-capacity threshold is reached, and nonzero on invalid/unavailable status.
+A smoke test against a fresh temporary spool returned zero queued events/bytes
+and the configured default limits (100,000 events / 512 MiB). Full race suite,
+`go vet ./...`, and `git diff --check` passed. This command was run only
+against a temporary directory; no production spool path was inspected or
+modified.
+
+## Spool status read-only recovery boundary audit — 2026-12-29
+
+A follow-up recovery audit found that `Status()` called `Pending()`, which
+also performs stale temporary-file cleanup. That made a monitoring read
+mutate crash artifacts. Status now takes the mutation lock and validates the
+queue snapshot directly without deleting or changing any files; cleanup
+remains exclusively in the explicit Pending recovery path. Added a regression
+test proving Status preserves a crash-left temporary file and Pending later
+cleans it. Targeted Node Agent race tests, full `go test -race -count=1 ./...`,
+`go vet ./...`, and `git diff --check` passed.
+
+## Unified sender ACK response size boundary — 2026-12-29
+
+End-to-end sender audit found that the response reader used a 64 KiB
+`LimitReader` but did not distinguish a complete response from a truncated
+oversized body. It now reads at most 64 KiB + 1 and rejects any body exceeding
+the 64 KiB limit before JSON parsing/ACK acceptance. Added a delivery test
+where a valid shadow ACK prefix is followed by excess padding; DrainUnified
+must reject it and preserve the queued event. Targeted Node Agent race tests,
+full `go test -race -count=1 ./...`, `go vet ./...`, and `git diff --check`
+passed. No network target outside httptest was contacted.
+
+## Node Sender → authenticated Shadow API lifecycle integration — 2026-12-29
+
+Added an in-process HTTPS integration test that exercises the real
+`DrainUnified` sender, TLS certificate validation, Ed25519 request signing,
+Shadow API node/source/capability checks, nonce claim boundary, user identity
+resolution, Start reservation, and event mapping into the EventStore
+interface. It sends Start → Interim → Stop for one stable session UUID and
+verifies lifecycle order, trusted UserID/ServerUUID resolution, cumulative
+counter propagation, one Start reservation, successful ACKs, and an empty
+spool afterward. The test uses in-memory Node/User/Nonce/EventStore doubles;
+it does not connect to production DB/Redis or a live API and therefore does
+not establish SQL/Redis integration or production parity. Targeted Node Agent
+race tests, full `go test -race -count=1 ./...`, `go vet ./...`, and
+`git diff --check` passed.
+
+## End-to-end retry/replay strengthening and SQL test gate — 2026-12-29
+
+Strengthened the sender-to-Shadow-API E2E harness with a stateful, mutex-
+protected nonce claimant and an idempotent node-scoped event-ledger double.
+After a Start → Interim → Stop lifecycle is acknowledged, the exact Stop is
+re-enqueued to model a lost ACK/retry. The retry uses a fresh nonce, receives
+an ACK, and is verified not to apply the event twice or leave spool residue.
+The E2E test passed 10 consecutive race-enabled runs. Full race suite, vet,
+and diff checks passed.
+
+The existing MySQL integration suite was invoked without
+`OVL_TEST_MYSQL_DSN` and correctly skipped. No production DSN was read or
+used. Therefore SQL/InnoDB concurrency and Redis SET NX remain explicitly
+unverified in this environment; the integration test requires a separately
+provisioned isolated test database/Redis endpoint before it can be marked
+passed. No live database, Redis, or authentication path was changed.

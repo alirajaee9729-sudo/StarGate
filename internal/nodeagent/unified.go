@@ -155,9 +155,13 @@ func SendUnified(ctx context.Context, cfg UnifiedConfig, event UnifiedEvent) (Un
 		return UnifiedResponse{}, err
 	}
 	defer resp.Body.Close()
-	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	const maxUnifiedResponseBytes = 64 * 1024
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxUnifiedResponseBytes+1))
 	if err != nil {
 		return UnifiedResponse{}, err
+	}
+	if len(responseBody) > maxUnifiedResponseBytes {
+		return UnifiedResponse{}, errors.New("OpenGate unified response exceeds size limit")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return UnifiedResponse{}, &UnifiedHTTPStatusError{StatusCode: resp.StatusCode}

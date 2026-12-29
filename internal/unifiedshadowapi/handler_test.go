@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -18,7 +19,7 @@ import (
 )
 
 const testNodeUUID = "123e4567-e89b-42d3-a456-426614174000"
-const testServerUUID = "33f1d666-023c-11f2-835a-000c291a6f9a"
+const testServerUUID = "33f1d666-aaaa-4bbb-8ccc-000000000001"
 const testSessionUUID = "223e4567-e89b-42d3-a456-426614174000"
 const testEventUUID = "323e4567-e89b-42d3-a456-426614174000"
 
@@ -76,7 +77,7 @@ func makeSignedRequest(t *testing.T, priv ed25519.PrivateKey, now time.Time, non
 	}
 	r := httptest.NewRequest(http.MethodPost, "/internal/unified/session-event", bytes.NewReader(body))
 	r.RemoteAddr = "127.0.0.1:1234"
-	r.Header.Set("X-OVL-Client-IP", "185.129.203.147")
+	r.Header.Set("X-OVL-Client-IP", "192.0.2.147")
 	r.Header.Set("X-Forwarded-Proto", "https")
 	r.Header.Set(NodeHeader, testNodeUUID)
 	r.Header.Set(TimestampHeader, strconv.FormatInt(now.Unix(), 10))
@@ -91,7 +92,7 @@ func testHandler(t *testing.T) (Handler, ed25519.PrivateKey, *fakeUserResolver, 
 		t.Fatal(err)
 	}
 	now := time.Unix(1800000000, 0)
-	node := Node{Slug: "ger1-agent-01", ServerUUID: testServerUUID, Status: "active", ServerStatus: "active", PublicKey: base64.StdEncoding.EncodeToString(pub), SourceCIDRs: []string{"185.129.203.147/32"}, Capabilities: map[string]bool{"openvpn": true, "wireguard": true, "ocserv": true, "l2tp": true, "ikev2": true}}
+	node := Node{Slug: "ger1-agent-01", ServerUUID: testServerUUID, Status: "active", ServerStatus: "active", PublicKey: base64.StdEncoding.EncodeToString(pub), SourceCIDRs: []string{"192.0.2.147/32"}, Capabilities: map[string]bool{"openvpn": true, "wireguard": true, "cisco": true, "l2tp": true, "ikev2": true}}
 	users := &fakeUserResolver{user: User{ID: 77, ProfileName: "Exact.Profile", SessionLimit: 4}}
 	store := &fakeEventStore{}
 	nonces := &fakeNonceStore{}
@@ -164,6 +165,51 @@ func TestUnifiedHandlerRejectsCapabilityMismatch(t *testing.T) {
 	}
 }
 
+func TestUnifiedHandlerFailsClosedWhenNonceStoreUnavailable(t *testing.T) {
+	h, priv, _, store, _, now := testHandler(t)
+	payload := EventRequest{EventID: testEventUUID, SessionUUID: testSessionUUID, Protocol: "openvpn", ExternalSessionID: "s1", Username: "Exact.Profile", Type: "interim", EventTime: now.Unix()}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noncesErr := errors.New("simulated Redis outage")
+	h.Nonces = failingNonceStore{err: noncesErr}
+	req := makeSignedRequest(t, priv, now, "nonce_unified_redis_fail_123", body)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("Redis outage did not fail closed: status=%d", rec.Code)
+	}
+	if len(store.events) != 0 {
+		t.Fatal("event reached store while replay protection was unavailable")
+	}
+}
+
+type failingNonceStore struct{ err error }
+
+func (f failingNonceStore) Claim(context.Context, string, string, time.Duration) (bool, error) {
+	return false, f.err
+}
+
+func TestUnifiedHandlerDoesNotApplyStartWhenObservationReservationFails(t *testing.T) {
+	h, priv, _, store, _, now := testHandler(t)
+	store.reserveErr = errors.New("simulated reservation database outage")
+	payload := EventRequest{EventID: testEventUUID, SessionUUID: testSessionUUID, Protocol: "openvpn", ExternalSessionID: "s1", Username: "Exact.Profile", Type: "start", EventTime: now.Unix()}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := makeSignedRequest(t, priv, now, "nonce_unified_reserve_fail_12", body)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("reservation failure status=%d", rec.Code)
+	}
+	if len(store.events) != 0 {
+		t.Fatal("Start reached event store without successful observation reservation")
+	}
+}
+
 func TestUnifiedHandlerRejectsNonceReplay(t *testing.T) {
 	h, priv, _, store, _, now := testHandler(t)
 	payload := EventRequest{EventID: testEventUUID, SessionUUID: testSessionUUID, Protocol: "openvpn", ExternalSessionID: "s1", Username: "Exact.Profile", Type: "interim", EventTime: now.Unix()}
@@ -194,5 +240,27 @@ func TestUnifiedHandlerMapsOCservToCiscoCapability(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK || len(store.events) != 1 || store.events[0].Protocol != unifiedsession.OCserv {
 		t.Fatalf("Cisco capability mapping failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUnifiedHandlerRejectsOCservWithoutCiscoCapability(t *testing.T) {
+	h, priv, _, store, _, now := testHandler(t)
+	node := h.Nodes.(fakeNodeLookup).node
+	delete(node.Capabilities, "cisco")
+	h.Nodes = fakeNodeLookup{node: node}
+	payload := EventRequest{EventID: testEventUUID, SessionUUID: testSessionUUID, Protocol: "ocserv", ExternalSessionID: "cisco-session-1", Username: "Exact.Profile", Type: "start", EventTime: now.Unix()}
+	body, _ := json.Marshal(payload)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, makeSignedRequest(t, priv, now, "nonce_unified_cisco_012346", body))
+	if rec.Code != http.StatusForbidden || len(store.events) != 0 {
+		t.Fatalf("unexpected Cisco access: %d", rec.Code)
+	}
+}
+
+func TestUnifiedHandlerReportsSecondStartAsConflict(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeStoreError(rec, unifiedsession.ErrSessionAlreadyStarted)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("second Start status=%d", rec.Code)
 	}
 }

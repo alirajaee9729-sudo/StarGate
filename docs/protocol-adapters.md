@@ -85,8 +85,9 @@ and `/etc/openvpn/down.sh`. They send only profile name, server label and
 virtual IP on connect; disconnect adds byte counters. Both servers run
 OpenVPN 2.6.19 and have `duplicate-cn` enabled. The active `openvpn@server`
 unit loads `/etc/openvpn/server.conf`; its effective status file is
-`/var/log/openvpn/status.log`. GER1 now explicitly uses status format 3 after
-the approved 2026-12-28 migration; GER2 remains on legacy status format 1.
+`/var/log/openvpn/status.log`. Both GER1 and GER2 were subsequently observed
+running status format 3 (verified read-only on 2026-12-29); the earlier GER2
+format-1 statement is stale.
 The unit's command line also contains `/run/openvpn/server.status`, but that
 file is not present; the config's status file is the observed live output.
 No management interface directive is configured.
@@ -313,15 +314,7 @@ two active `ger1` rows with different UUIDs, so GER1 identity requires explicit
 resolution. The producer remains disabled until these mappings are resolved
 and node enrollment is separately approved.
 
-The WireGuard producer preflight resolves server identity by exact configured
-WireGuard endpoint IP through the active WireGuard API endpoint and server
-registry, and cross-checks the legacy server IP. It does not resolve by display
-name because the registry contains two active historical `ger1` rows. The
-active WireGuard endpoint `185.129.203.147` uniquely maps to legacy server ID 1
-(`ger1-legacy-1`). The obsolete duplicate legacy ID 4 server, registry and
-alias rows were removed after exact-scope backup and explicit approval. GER2
-endpoint `185.129.203.143` maps uniquely to legacy ID 2. Both producer gates
-remain blocked solely because no active node enrollment exists yet.
+WireGuard preflight resolves exact active endpoint and server identity, cross-checks the legacy mapping and rejects ambiguous display names. For isolated producer operation see [offline instructions](shadow-offline.md).
 
 ## Pending GER Node bootstrap and isolated unified route
 
@@ -358,3 +351,207 @@ explicit PID and node identity, verifies that the daemon epoch is unchanged
 across the snapshot read, and emits aggregate counts only. It has no spool,
 sender, timer, service or database integration. It does not infer Start or Stop
 from a single status snapshot.
+
+## RADIUS live-source audit — 2026-12-29
+
+Read-only inspection of OpenGate FreeRADIUS configuration confirms three
+existing accounting execution paths: `ovl-ocserv` calls
+`ovl_ocserv_accounting`, the `ovl-l2tp` virtual server calls
+`ovl_l2tp_accounting`, and the default accounting server dispatches IKEv2
+packets by the pinned `NAS-Identifier` to `ovl_ikev2_accounting`. Their PHP
+cores continue to own the current production accounting behavior. No unified
+producer or event sender is connected to these hooks.
+
+The three cores pass the native `Acct-Session-Id` into their legacy session
+key, but they replace a missing `Event-Timestamp` with local `time()` before
+legacy persistence. L2TP additionally synthesizes a missing external session
+ID from username, NAS-Port and event time. These compatibility fallbacks must
+not be copied into Unified ingestion: the shadow adapter must reject missing
+`Acct-Session-Id` and missing source `Event-Timestamp`, preserve the exact
+source values, and never substitute packet arrival time.
+
+OCserv validates the external session ID and resolves node identity from a
+pinned NAS-Identifier/NAS-IP mapping. IKEv2 requires its exact OVL
+NAS-Identifier and intentionally treats `Acct-Session-Id` as stable across
+IKE_SA rekeys.
+L2TP currently permits the synthetic-ID fallback in its legacy core. These
+are adapter inputs, not proof that the Unified producer is implemented.
+
+The Go RADIUS identity converter and pure observation mapper are unit-tested
+for OCserv, L2TP and IKEv2. `internal/adapters/radius.ToUnifiedEvent` accepts
+one already-decoded record and maps it to a `nodeagent.UnifiedEvent`: it
+retains the exact `Acct-Session-Id`, username, source `Event-Timestamp`,
+protocol, lifecycle status and 64-bit counters assembled from Octets plus
+Gigawords. It derives stable session/event UUIDs through the existing
+identity adapter and validates the resulting event. Missing source identity,
+source timestamp, unsupported protocol or unknown status fails closed.
+
+This is a pure conversion boundary only. It has no RADIUS socket/exec input,
+source exporter, batch poller, spool writer, network sender, timer, service or
+production hook integration. It does not infer lifecycle transitions or make
+quota decisions. Exact retries produce the same event; when a stable source
+event ID is supplied, a changed payload retains that event ID and can be
+rejected by the downstream spool's same-ID/different-bytes conflict check.
+Do not modify the live FreeRADIUS hooks or PHP accounting cores as part of
+this implementation.
+
+### Offline RADIUS JSONL shadow converter
+
+`cmd/ovl-radius-shadow-producer` is an offline, read-only converter for
+controlled fixtures or an operator-supplied export. It requires `-registry`
+and `-input`. The registry is a strict JSON snapshot containing explicit
+`protocol`, `nas_identifier`, `node_uuid`, `server_uuid`, and `enabled` fields.
+Every record is resolved by the exact protocol + NAS-Identifier + NAS-IP triple; node
+identity is never supplied by an arbitrary command-line UUID or inferred from
+a mutable display name. Unknown, disabled, malformed, duplicate, or ambiguous
+bindings fail closed. NAS-IP is required because a protocol/NAS-Identifier can have multiple endpoint records on distinct addresses. Registry snapshots must be generated from the canonical
+OpenGate `ovl_radius_endpoints`, `ovl_nodes`, and `ovl_server_registry` records
+and reviewed before use; they are not automatically refreshed by the converter.
+The read-only `bin/ovl-radius-source-registry-export.php --server=ger2`
+command exports supported RADIUS endpoint bindings for one explicitly selected
+server. It reads the three canonical tables inside a database-enforced
+read-only transaction. It requires one exact active server identity, exactly
+one active enrolled node, and only active endpoints with valid UUID, protocol,
+NAS-Identifier and NAS-IP fields. Duplicate source triples, inactive endpoint
+rows, missing node identity, or ambiguous state block the entire export; no
+partial JSON is emitted. Use `--server=ger1` only after GER1 has exactly one
+active enrolled node. The exporter omits credentials, `secret_ref`, accounting
+records and unrelated endpoint types. It does not activate nodes, update
+database state, write a spool, or send network requests. The converter itself
+still has no database access or live FreeRADIUS source connection.
+
+The input is one strict JSON object per line with `protocol`, `nas_identifier`,
+`nas_ip`, `acct_session_id`, optional `source_event_id`, `username`,
+`acct_status_type`, `input_octets`, `output_octets`, `input_gigawords`,
+`output_gigawords`, and `event_timestamp`. Protocol values are `ocserv`,
+`l2tp`, or `ikev2`. `nas_ip` is the RADIUS `NAS-IP-Address` attribute (the
+NAS/endpoint address), not `Framed-IP-Address` (the VPN client's assigned
+address). It is resolved together with protocol and exact `NAS-Identifier`
+against the registry; missing or mismatched values are rejected.
+
+A pure positional decoder, `radius.DecodeFreeRADIUSExecArgs`, now models the
+audited 13-argument layouts for OCserv, L2TP and IKEv2. It maps numeric
+`Acct-Status-Type` values 1/2/3 to Start/Stop/Interim-Update, extracts the
+protocol-specific NAS-IP/NAS-Identifier and counter offsets, and requires a
+valid source Event-Timestamp, username and external Session ID. It rejects an
+unknown protocol, wrong argument count, missing identity/time, and malformed or
+overflowing counters; it never substitutes arrival time or a synthetic session
+ID. This is a tested library boundary only: it is not called by a FreeRADIUS
+exec hook, PHP core, service, producer or sender, and no active configuration
+was changed.
+
+The active FreeRADIUS exec argument order was audited read-only. OCserv passes
+status, username, `Acct-Session-Id`, `NAS-IP-Address`, `Framed-IP-Address`,
+input/output octets, input/output Gigawords, `Acct-Session-Time`,
+`Event-Timestamp`, `Calling-Station-Id`, and `NAS-Identifier`. L2TP and IKEv2
+pass the same sequence except they include `NAS-Port` before `Framed-IP-Address`
+and do not pass `Calling-Station-Id`. The offline JSONL source intentionally
+retains only the fields needed for trusted endpoint resolution, stable session
+identity, source time, lifecycle and cumulative counters. `NAS-Port`,
+`Framed-IP-Address`, `Acct-Session-Time`, and `Calling-Station-Id` are not
+copied into Unified events: they are not needed for this identity/counter
+contract, and client address/calling-station metadata is not required for
+quota accounting. This does not claim those attributes are unavailable at the
+FreeRADIUS boundary.
+
+`event_timestamp` must be the source RADIUS `Event-Timestamp`; the converter
+has no arrival-time fallback. This is deliberately stricter than the legacy
+PHP cores, which substitute local `time()` when that attribute is absent.
+Likewise, L2TP's legacy synthetic session-ID fallback is not accepted. Unknown
+fields, blank lines, invalid statuses, malformed records, oversized lines,
+and batches above 10,000 records are rejected. The complete input is
+validated before any JSONL Unified events are written to stdout, so a bad
+later record cannot produce a partial output batch.
+
+Example (using a prepared registry snapshot and fixture, not a live accounting
+stream):
+
+```sh
+go run ./cmd/ovl-radius-shadow-producer \
+  -registry ./radius-source-registry.json \
+  -input ./radius-fixture.jsonl > ./unified-events.jsonl
+```
+The command is not installed or scheduled on OpenGate, and no FreeRADIUS
+configuration or PHP accounting core is modified. Its output is for offline
+inspection only; it is not delivered to the Unified Shadow API.
+
+### RADIUS endpoint-scoped Unified identity
+
+Registry-bound ingestion must use `DecodeAndMapFreeRADIUSExecArgs`: it decodes
+the audited FreeRADIUS positional arguments, resolves the exact
+(protocol, NAS-Identifier, NAS-IP-Address) triple through the trusted source
+registry, verifies the resulting Node UUID, and injects the registry's
+Endpoint UUID into the Unified identity. RADIUS Session UUIDs and Event UUIDs
+are now namespaced by that Endpoint UUID as well as Node UUID, protocol and
+Acct-Session-Id/source event identity. This is required because multiple
+OCserv endpoints can share a NAS-Identifier and Node UUID while having
+separate NAS IPs; equal Acct-Session-Id values across those endpoints must not
+collide. The lower-level pure mapper remains useful for deterministic unit
+fixtures, but production integration must use the registry-bound entrypoint.
+No FreeRADIUS hook, PHP accounting core, live DB, service, producer, spool,
+Agent, or authentication path was connected or changed.
+
+The unified shadow table's internal `session_key` also includes the immutable
+Unified Session UUID. This is separate from `external_session_id`: the latter
+preserves the original NAS-provided Acct-Session-Id, while the internal key
+prevents two trusted endpoint-scoped sessions from colliding when their
+external IDs are equal. Retries of the same Session UUID remain deterministic.
+
+#### Strict RADIUS JSON boundary and endpoint isolation
+
+The offline JSONL converter and source registry reject duplicate object keys
+(including escaped equivalents), case aliases, unknown fields, explicit nulls,
+and invalid typed numeric values. Omitted optional counters retain their
+existing zero defaults; this is not evidence that a source supplied a counter.
+Registry-bound JSONL mapping now passes the trusted endpoint UUID into the
+identity adapter, matching the FreeRADIUS exec mapping path. This changes
+previous offline JSONL IDs that omitted the endpoint; do not mix old fixtures
+with newly generated IDs for parity comparisons. No live hooks or delivery
+are enabled by this change.
+
+#### Source counter completeness policy
+
+At the offline JSONL and FreeRADIUS exec decoding boundaries, distinguish
+explicit zero from missing attributes. Interim/Stop observations require all
+four octet/Gigaword fields; nonzero Start observations do too. Start with
+only zero or omitted counters may establish a zero baseline. This conservative
+policy avoids treating absent high words as a counter reset or missing final
+counters as zero. It is an offline policy, not yet validated against real NAS
+attribute presence: legitimate NAS packets omitting Gigawords may be rejected.
+Do not enable a live producer before verifying each NAS and determining its
+counter-width contract. The legacy PHP accounting path is untouched. The
+low-level Record mapper still expects already validated source data.
+
+#### Isolated RADIUS integration checklist (2026-12-30)
+
+Run `go test -race -count=1 ./internal/nodeagent -run '^TestRadiusShadowLifecycle$'`
+for the in-memory exercise. On Linux, run `python3 -I scripts/test-radius-shadow.py`
+from the repository root for the database checks. This requires Go with race
+support, MariaDB server and client tools, Python 3 and Redis. The runner builds
+test executables and starts unprivileged services with private Unix sockets,
+no TCP listeners for either database, synthetic user/node/server tables and
+migration 009. When launched as root it uses runuser and nobody for the test
+processes. HTTPS is confined to the test server on loopback. The runner
+supplies only its temporary database to the SQL tests and removes the fixtures
+afterwards. Do not supply a panel DSN.
+
+- [x] Decode synthetic FreeRADIUS exec arguments for two Cisco endpoints,
+  L2TP and IKEv2 with a common external session ID. Reject unknown NAS
+  addresses and incomplete non-Start counters. Check exact 64-bit totals.
+- [x] Reopen the disk queue after reverse-order ingestion. Deliver the 12
+  events over signed TLS, then replay all 12 with fresh nonces. Verify 12
+  applied ledger entries, four stopped sessions and committed reservations.
+  Changed content under the same key returns HTTP 409 and stays queued.
+- [x] Resolve the enrollment capability `cisco` for the event protocol
+  `ocserv`. Nodes missing this capability are rejected. Keep the protocol
+  stored as `ocserv`.
+- [x] For 12 concurrent identical Starts, apply once and acknowledge 11
+  duplicates. Lock the user guard before the first consistent read so a
+  waiting transaction sees the winning Start under REPEATABLE READ. A new
+  Start key for an existing session returns HTTP 409.
+- [ ] Verify actual NAS attribute presence on Start, Interim and Stop for
+  each endpoint, including explicit zero high words and source timestamps.
+  The existing GER2 offline sample contains only four Starts.
+- [ ] Compare per-session bytes, identity and disconnect timing against the
+  legacy path on controlled sessions before enabling live delivery. No
+  production hook, authentication, usage or quota change is part of this test.

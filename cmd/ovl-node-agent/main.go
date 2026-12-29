@@ -34,6 +34,8 @@ func main() {
 		drainUnified(os.Args[2:])
 	case "health-check":
 		healthCheck(os.Args[2:])
+	case "spool-status":
+		spoolStatus(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -47,6 +49,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent spool-send-unified --config /etc/ovl-unified-node-agent.json --spool-dir /var/lib/ovl-node-agent/spool < event.json")
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent drain-unified --config /etc/ovl-unified-node-agent.json --spool-dir /var/lib/ovl-node-agent/spool")
 	fmt.Fprintln(os.Stderr, "       ovl-node-agent health-check --config /etc/ovl-unified-node-agent.json --capabilities wireguard,openvpn")
+	fmt.Fprintln(os.Stderr, "       ovl-node-agent spool-status --spool-dir /var/lib/ovl-node-agent/spool")
 }
 
 func keygen(args []string) {
@@ -224,6 +227,33 @@ func sendUnified(args []string) {
 	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
 		fmt.Fprintln(os.Stderr, "response output failed")
 		os.Exit(1)
+	}
+}
+
+func spoolStatus(args []string) {
+	fs := flag.NewFlagSet("spool-status", flag.ExitOnError)
+	spoolDir := fs.String("spool-dir", "", "durable event spool directory")
+	_ = fs.Parse(args)
+	if *spoolDir == "" {
+		fmt.Fprintln(os.Stderr, "spool-dir is required")
+		os.Exit(2)
+	}
+	spool, err := nodeagent.NewUnifiedSpool(*spoolDir)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "spool status unavailable")
+		os.Exit(1)
+	}
+	status, err := spool.Status(time.Now())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "spool status unavailable")
+		os.Exit(1)
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(status); err != nil {
+		fmt.Fprintln(os.Stderr, "spool status output failed")
+		os.Exit(1)
+	}
+	if status.NearCapacity {
+		os.Exit(3)
 	}
 }
 

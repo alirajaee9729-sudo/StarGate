@@ -1,0 +1,25 @@
+name: Shadow verification
+on:
+  pull_request:
+  push:
+    branches: [feature/ovl-unified-session-stage2]
+permissions:
+  contents: read
+jobs:
+  isolated:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23.x'
+          cache: false
+      - run: go mod download && go mod verify
+      - run: go vet ./...
+      - run: go test -race -count=1 ./...
+      - run: sudo apt-get update && sudo apt-get install -y mariadb-server redis-server php-cli
+      - run: php -l bin/ovl-radius-source-registry-export.php
+      - run: python3 scripts/test-radius-shadow.py

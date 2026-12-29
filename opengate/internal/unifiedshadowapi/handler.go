@@ -250,7 +250,12 @@ func (h Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	protocol := unifiedsession.Protocol(req.Protocol)
-	if !protocol.Valid() || !node.Capabilities[string(protocol)] {
+	// Enrollment grants "cisco" while accounting and the ledger use "ocserv".
+	capability := string(protocol)
+	if protocol == unifiedsession.OCserv {
+		capability = "cisco"
+	}
+	if !protocol.Valid() || !node.Capabilities[capability] {
 		http.Error(w, "protocol capability rejected", http.StatusForbidden)
 		return
 	}
@@ -322,7 +327,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		http.Error(w, "node identity rejected", http.StatusForbidden)
 	case errors.Is(err, ErrUserNotFound), errors.Is(err, ErrUserAmbiguous), errors.Is(err, unifiedsession.ErrSessionIdentity):
 		http.Error(w, "session identity rejected", http.StatusConflict)
-	case errors.Is(err, unifiedsession.ErrReservationMissing), errors.Is(err, unifiedsession.ErrReservationClosed), errors.Is(err, unifiedsession.ErrEventKeyConflict), errors.Is(err, unifiedsession.ErrSessionStopped):
+	case errors.Is(err, unifiedsession.ErrReservationMissing), errors.Is(err, unifiedsession.ErrReservationClosed), errors.Is(err, unifiedsession.ErrEventKeyConflict), errors.Is(err, unifiedsession.ErrSessionStopped), errors.Is(err, unifiedsession.ErrSessionAlreadyStarted):
 		http.Error(w, "event conflict", http.StatusConflict)
 	case errors.Is(err, unifiedsession.ErrInvalidRequest):
 		http.Error(w, "invalid event", http.StatusBadRequest)

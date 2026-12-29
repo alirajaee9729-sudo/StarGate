@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"ovl-rebuilt-api/internal/shadowstate"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 var nodeSlugPattern = regexp.MustCompile("^[a-z0-9][a-z0-9-]{0,62}$")
 
 type summary struct {
+	Enqueued        int    `json:"enqueued,omitempty"`
 	Mode            string `json:"mode"`
 	Protocol        string `json:"protocol"`
 	NodeUUID        string `json:"node_uuid"`
@@ -33,12 +36,13 @@ func main() {
 	}
 }
 
-// run is deliberately dry-run only: it reads the local OpenVPN status file and
-// proc metadata, maps Interim observations, and emits counts only. It has no
-// spool, network sender, timer, service, DB, or lifecycle side effects.
+// Lifecycle processing requires explicit local state and policy.
 func run(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("ovl-openvpn-shadow-producer", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	dir := fs.String("state-dir", "", "optional private directory per daemon for spool-only lifecycle processing")
+	missed := fs.Int("missed-before-stop", 0, "required with state-dir (1..10)")
+	gap := fs.Int64("max-gap-seconds", 0, "required with state-dir (1..3600)")
 	nodeUUID := fs.String("node-uuid", "", "immutable enrolled node UUID (required)")
 	nodeSlug := fs.String("node-slug", "", "canonical node slug (required)")
 	statusFile := fs.String("status-file", "/var/log/openvpn/status.log", "OpenVPN status-version 3 file")
@@ -62,6 +66,9 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return errors.New("attempts, retry-delay or max-clients is outside its safe bound")
 	}
 
+	if (*dir == "" && (*missed != 0 || *gap != 0)) || (*dir != "" && (*missed < 1 || *missed > 10 || *gap < 1 || *gap > 3600)) {
+		return errors.New("invalid lifecycle policy")
+	}
 	epochBefore, err := openvpn.ReadOpenVPNDaemonEpoch(*procRoot, *pid)
 	if err != nil {
 		return fmt.Errorf("OpenVPN daemon identity unavailable: %w", err)
@@ -86,6 +93,28 @@ func run(args []string, stdout, stderr io.Writer) error {
 		Mode: "dry-run", Protocol: "openvpn", NodeUUID: *nodeUUID,
 		SnapshotTime: snapshot.ServerTime, ObservedClients: len(snapshot.Clients),
 		MappedInterim: len(events), Delivery: false,
+	}
+	if *dir != "" {
+		spool, err := shadowstate.Spool(*dir)
+		if err != nil {
+			return err
+		}
+		store, err := openvpn.NewLifecycleStore(filepath.Join(*dir, "checkpoint.json"), spool)
+		if err != nil {
+			return err
+		}
+		batch, err := store.Process(*nodeUUID, *nodeSlug, epochBefore, snapshot, openvpn.LifecyclePolicy{MissedSnapshotsBeforeStop: uint32(*missed), MaxSnapshotGapSeconds: *gap})
+		if err != nil {
+			return err
+		}
+		result.Mode = "spool-only"
+		result.MappedInterim = 0
+		result.Enqueued = len(batch)
+		for _, event := range batch {
+			if event.Type == "interim" {
+				result.MappedInterim++
+			}
+		}
 	}
 	if err := json.NewEncoder(stdout).Encode(result); err != nil {
 		return fmt.Errorf("write summary: %w", err)

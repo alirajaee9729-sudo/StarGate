@@ -17,13 +17,16 @@ var ErrInvalidUnifiedRadiusIdentity = errors.New("invalid unified RADIUS session
 // EventID is stable across delivery retries of the same source observation.
 type UnifiedIdentity struct {
 	SessionUUID       string
+	EndpointUUID      string
 	EventID           string
 	ExternalSessionID string
 	Protocol          accounting.Protocol
 }
 
-// ToUnifiedIdentity derives RFC 4122 UUIDv5 identifiers from trusted node
-// identity and stable RADIUS attributes. It never uses packet arrival time.
+// ToUnifiedIdentity derives RFC 4122 UUIDv5 identifiers from trusted node,
+// optional registry endpoint, protocol and stable RADIUS attributes. The
+// registry-bound entrypoint always supplies EndpointUUID. It never uses packet
+// arrival time.
 // EventTime must be the source Event-Timestamp and remain unchanged on retry.
 func ToUnifiedIdentity(nodeUUID string, r Record) (UnifiedIdentity, error) {
 	if _, err := ToEvent(nodeUUID, "radius-node", r); err != nil {
@@ -37,7 +40,11 @@ func ToUnifiedIdentity(nodeUUID string, r Record) (UnifiedIdentity, error) {
 	if err != nil {
 		return UnifiedIdentity{}, ErrInvalidUnifiedRadiusIdentity
 	}
-	sessionName := string(r.Protocol) + "\x00" + r.SessionID
+	endpointUUID := strings.ToLower(strings.TrimSpace(r.EndpointUUID))
+	if endpointUUID != "" && !validCanonicalUUID(endpointUUID) {
+		return UnifiedIdentity{}, ErrInvalidUnifiedRadiusIdentity
+	}
+	sessionName := "ovl-radius-session\x00" + endpointUUID + "\x00" + string(r.Protocol) + "\x00" + r.SessionID
 	sessionUUID := uuidV5(namespace, sessionName)
 
 	eventIdentity := strings.TrimSpace(r.SourceEventID)
@@ -47,9 +54,10 @@ func ToUnifiedIdentity(nodeUUID string, r Record) (UnifiedIdentity, error) {
 			uint64(r.InputGigawords)<<32|uint64(r.InputOctets),
 			uint64(r.OutputGigawords)<<32|uint64(r.OutputOctets), radiusEventType(r.Status))
 	}
-	eventUUID := uuidV5(namespace, "ovl-radius-event\x00"+string(r.Protocol)+"\x00"+r.SessionID+"\x00"+eventIdentity)
+	eventUUID := uuidV5(namespace, "ovl-radius-event\x00"+endpointUUID+"\x00"+string(r.Protocol)+"\x00"+r.SessionID+"\x00"+eventIdentity)
 	return UnifiedIdentity{
 		SessionUUID:       sessionUUID,
+		EndpointUUID:      endpointUUID,
 		EventID:           eventUUID,
 		ExternalSessionID: r.SessionID,
 		Protocol:          r.Protocol,
