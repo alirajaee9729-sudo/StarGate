@@ -129,6 +129,14 @@ CREATE TABLE IF NOT EXISTS peer_counter_epochs (
  closed_at INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_peer_epoch_active ON peer_counter_epochs(interface_identity, public_key_hash, state);
+CREATE TABLE IF NOT EXISTS accounting_quarantine (
+ event_id TEXT PRIMARY KEY,
+ epoch_uuid TEXT NOT NULL,
+ reason_code TEXT NOT NULL,
+ payload BLOB NOT NULL,
+ payload_sha256 TEXT NOT NULL,
+ created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS accounting_outbox (
  event_id TEXT PRIMARY KEY,
  epoch_uuid TEXT NOT NULL,
