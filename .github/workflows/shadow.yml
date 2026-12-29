@@ -20,7 +20,9 @@ jobs:
       - run: go mod download && go mod verify
       - run: go vet ./...
       - run: go test -race -count=1 ./...
-      - run: sudo apt-get update && sudo apt-get install -y mariadb-server redis-server php-cli
+      - run: sudo apt-get update && sudo apt-get install -y mariadb-server redis-server php-cli php-mysql
       - run: php -l bin/ovl-radius-source-registry-export.php
       - run: php -l bin/ovl-node-activate-ger2.php && php scripts/test-activation-scope.php
+      - run: php -l opengate/php/panel-settings.ajax.php && node --check opengate/assets/ovl-panel.js
+      - run: python3 opengate/tests/browser.py
       - run: python3 scripts/test-radius-shadow.py

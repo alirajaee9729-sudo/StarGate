@@ -112,6 +112,8 @@ def exercise(binaries):
                         {"OVL_TEST_MYSQL_DSN": f"ovl_fixture@unix({db})/ovl_radius_fixture"})
             sp.run([binaries / package, "-test.run", "^" + test + "$", "-test.v",
                     "-test.timeout=55s"], cwd=tmp, env={**env, **settings}, check=True, timeout=60)
+        sp.run(["php", binaries / "panel.php"], cwd=tmp, check=True, timeout=15,
+               env={**env, "OVL_PANEL_TEST_DIR": tmp})
         verify_restore(client, opts)
 
 
@@ -122,7 +124,12 @@ def build_and_run():
             sp.run(["go", "test", "-race", "-c", "-o", binaries / package, "./internal/" + package],
                    cwd=ROOT, check=True, timeout=180)
             (binaries / package).chmod(0o755)
-        (binaries / "009.sql").write_bytes(MIGRATION.read_bytes())
+        (binaries / "009.sql").write_bytes(MIGRATION.read_bytes() + b"\n" +
+            (ROOT / "opengate/migrations/010_panel_preferences.sql").read_bytes())
+        for path in ["php/PanelSettings.php", "tests/panel.php"]:
+            target = binaries / Path(path).name
+            target.write_bytes((ROOT / "opengate" / path).read_bytes())
+            target.chmod(0o644)
         if os.geteuid() == 0:
             # Drop privileges before starting either temporary service. The
             # parent retains ownership of the read-only binaries and schema.
