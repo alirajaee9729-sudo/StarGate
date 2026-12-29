@@ -40,4 +40,4 @@ Do not run on a production host without reviewing its effects and creating a ver
 - [Troubleshooting](docs/troubleshooting.fa.md)
 
 ## Current baseline
-Canonical OVL installer v1.0.7 is stored at `installer/5vpl.sh`. OpenGate changes are not yet deployed by this repository; they require source inventory, backup, compatibility review, and regression tests before production rollout.
+Canonical OVL installer v1.0.14 is mirrored at `installer/5vpl.sh` and `scripts/5vpl.sh`; both match the verified GER1 `/root/5vpl.sh` content. OpenGate unified-session work is tracked in draft PR #1. It is not a production deployment artifact and must remain unmerged until reviewed and separately approved.

@@ -1,0 +1,94 @@
+package nodeenrollment
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"testing"
+)
+
+const (
+	nodeID   = "7f2a5b3c-2d1e-4a6b-8c9d-0e1f2a3b4c5d"
+	serverID = "c9007325-7bcb-54f2-b4d0-0842257e20d9"
+)
+
+func validRequest(t *testing.T) (Request, Policy) {
+	t.Helper()
+	pub, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Request{
+		NodeUUID: nodeID, ServerUUID: serverID, Slug: "ger1-agent-01",
+		DisplayName: "GER1 Node Agent", SigningKey: base64.StdEncoding.EncodeToString(pub),
+		SourceCIDRs:  []string{"198.51.100.147/32"},
+		Capabilities: []string{"openvpn", "wireguard", "cisco", "l2tp", "ikev2"},
+	}
+	p := Policy{AllowedSourcesByServer: map[string][]string{serverID: {"198.51.100.147/32"}}}
+	return r, p
+}
+
+func TestValidateAcceptsExactApprovedNode(t *testing.T) {
+	r, p := validRequest(t)
+	if err := r.Validate(p); err != nil {
+		t.Fatalf("valid request rejected: %v", err)
+	}
+}
+
+func TestValidateRejectsBroadOrUnapprovedSource(t *testing.T) {
+	r, p := validRequest(t)
+	r.SourceCIDRs = []string{"198.51.100.0/24"}
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected invalid enrollment, got %v", err)
+	}
+	r.SourceCIDRs = []string{"198.51.100.143/32"}
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected unapproved source rejection, got %v", err)
+	}
+}
+
+func TestValidateRejectsUnknownServerAndCapability(t *testing.T) {
+	r, p := validRequest(t)
+	r.ServerUUID = "00000000-0000-4000-8000-000000000004" // duplicate legacy display name; not in policy
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected unknown server UUID rejection, got %v", err)
+	}
+	r, p = validRequest(t)
+	r.Capabilities = append(r.Capabilities, "ssh")
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected unsupported capability rejection, got %v", err)
+	}
+}
+
+func TestValidateRejectsDuplicateAndMalformedIdentity(t *testing.T) {
+	r, p := validRequest(t)
+	r.Capabilities = append(r.Capabilities, "openvpn")
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected duplicate capability rejection, got %v", err)
+	}
+	r, p = validRequest(t)
+	r.Slug = "GER1 Agent"
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected slug rejection, got %v", err)
+	}
+	r, p = validRequest(t)
+	r.Capabilities[0] = " OpenVPN "
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected non-canonical capability rejection, got %v", err)
+	}
+	r, p = validRequest(t)
+	r.SourceCIDRs[0] = " 198.51.100.147/32 "
+	if err := r.Validate(p); !errors.Is(err, ErrInvalidEnrollment) {
+		t.Fatalf("expected non-canonical CIDR rejection, got %v", err)
+	}
+}
+
+func TestExactHostCIDRCanonicalization(t *testing.T) {
+	if got, ok := exactHostCIDR("198.51.100.147/32"); !ok || got != "198.51.100.147/32" {
+		t.Fatalf("unexpected canonical CIDR: %q, %v", got, ok)
+	}
+	if _, ok := exactHostCIDR("198.51.100.0/24"); ok {
+		t.Fatal("broad network unexpectedly accepted")
+	}
+}
