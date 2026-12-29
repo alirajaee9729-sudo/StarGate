@@ -5,7 +5,7 @@ Scope: OpenGate read-only inspection and preflight code update.
 
 ## Finding
 
-The active WireGuard endpoint is `185.129.203.147`. Its active `ovl_radius_endpoints` mapping resolves uniquely to the UUID for legacy server ID 1 (`ger1-legacy-1`), and the `server` table confirms the exact same legacy IP. GER2 endpoint `185.129.203.143` similarly resolves uniquely to legacy server ID 2. The obsolete duplicate legacy server ID 4 and its related alias and server row were subsequently removed on explicit operator request; only the exact UUID/ID 4 records were deleted.
+The active WireGuard endpoint is `198.51.100.147`. Its active `ovl_radius_endpoints` mapping resolves uniquely to the UUID for legacy server ID 1 (`ger1-legacy-1`), and the `server` table confirms the exact same legacy IP. GER2 endpoint `198.51.100.143` similarly resolves uniquely to legacy server ID 2. The obsolete duplicate legacy server ID 4 and its related alias and server row were subsequently removed on explicit operator request; only the exact UUID/ID 4 records were deleted.
 
 ## Preflight update
 
@@ -13,8 +13,8 @@ The active WireGuard endpoint is `185.129.203.147`. Its active `ovl_radius_endpo
 
 ## Current read-only result
 
-- GER1 `185.129.203.147` -> one endpoint identity match -> legacy ID 1 / `ger1-legacy-1` -> zero active Nodes -> blocked.
-- GER2 `185.129.203.143` -> one endpoint identity match -> legacy ID 2 / `ger2-legacy-2` -> zero active Nodes -> blocked.
+- GER1 `198.51.100.147` -> one endpoint identity match -> legacy ID 1 / `ger1-legacy-1` -> zero active Nodes -> blocked.
+- GER2 `198.51.100.143` -> one endpoint identity match -> legacy ID 2 / `ger2-legacy-2` -> zero active Nodes -> blocked.
 - GER2 has one forward-only association and one generation.
 - GER1 has zero forward-only associations at this time.
 - `ovl_nodes` has zero rows.
@@ -35,3 +35,5 @@ No Node was enrolled, no credentials generated, no event exported, no spool file
 ## Next operator gate
 
 Before producer activation, separately approve and perform one Node enrollment for each exact server UUID using the existing node enrollment protocol. Verify returned node UUID and server UUID, then rerun the preflight. Do not enroll by display name alone.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.

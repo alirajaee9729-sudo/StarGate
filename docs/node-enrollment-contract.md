@@ -49,8 +49,8 @@ The currently verified candidate mapping is:
 
 | Canonical server UUID | Legacy ID | Display | Candidate source host |
 |---|---:|---|---|
-| `33f1d666-023c-11f2-835a-000c291a6f9a` | 1 | ger1 | `185.129.203.147/32` |
-| `33f1db00-023c-11f2-835a-000c291a6f9a` | 2 | ger2 | `185.129.203.143/32` |
+| `c9007325-7bcb-54f2-b4d0-0842257e20d9` | 1 | ger1 | `198.51.100.147/32` |
+| `60160058-a81e-56a1-b1d3-6f5afb06457f` | 2 | ger2 | `198.51.100.143/32` |
 
 This mapping is an explicit policy input, not a hard-coded fallback. The other
 obsolete duplicate legacy GER1 identity (legacy ID 4) was removed from the
@@ -77,8 +77,8 @@ exact endpoint identity:
 
 | Node target | Endpoint | Registry UUID | Legacy ID | Existing nodes |
 |---|---|---|---:|---:|
-| GER1 | `185.129.203.147` | `33f1d666-023c-11f2-835a-000c291a6f9a` | 1 | 0 |
-| GER2 | `185.129.203.143` | `33f1db00-023c-11f2-835a-000c291a6f9a` | 2 | 0 |
+| GER1 | `198.51.100.147` | `c9007325-7bcb-54f2-b4d0-0842257e20d9` | 1 | 0 |
+| GER2 | `198.51.100.143` | `60160058-a81e-56a1-b1d3-6f5afb06457f` | 2 | 0 |
 
 Both `ovl_nodes` and `ovl_server_registry` are InnoDB. The node table has
 unique constraints on `node_uuid`, `slug`, and `signing_public_key`. There are
@@ -103,8 +103,8 @@ GER1/GER2 scope and remains untouched.
 
 | Node | Slug | Node UUID | Server UUID | Source CIDR | Capabilities | Status |
 |---|---|---|---|---|---|---|
-| GER1 | `ger1-node-01` | `da2943b6-e5ac-4a5e-971d-4660849e3ebb` | `33f1d666-023c-11f2-835a-000c291a6f9a` | `185.129.203.147/32` | `wireguard` | `pending` |
-| GER2 | `ger2-node-01` | `efa3fdb3-fa6a-49c0-9a63-4d7686806a51` | `33f1db00-023c-11f2-835a-000c291a6f9a` | `185.129.203.143/32` | `wireguard` | `pending` |
+| GER1 | `ger1-node-01` | `2b4f7d68-1c36-5911-a0cd-793bf30ffad6` | `c9007325-7bcb-54f2-b4d0-0842257e20d9` | `198.51.100.147/32` | `wireguard` | `pending` |
+| GER2 | `ger2-node-01` | `e5cdaca3-eb0a-5996-b901-34bb4eadae64` | `60160058-a81e-56a1-b1d3-6f5afb06457f` | `198.51.100.143/32` | `wireguard` | `pending` |
 
 Each local private/public keypair was verified to match; private key file
 permissions are 0600. The public key values are intentionally not copied into
@@ -229,3 +229,5 @@ service. Integration tests exercise a TLS challenge round-trip and signature
 verification, plus rejection of invalid capabilities. A production rollout
 must distribute the matching Agent binary and invoke the command manually
 while the node remains pending; activation remains a separate operator gate.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.

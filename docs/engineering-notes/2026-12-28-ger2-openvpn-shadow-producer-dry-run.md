@@ -8,7 +8,7 @@
 - No service or timer created.
 
 ## GER2 identity and observation
-- Node UUID: `efa3fdb3-fa6a-49c0-9a63-4d7686806a51`
+- Node UUID: `e5cdaca3-eb0a-5996-b901-34bb4eadae64`
 - Node slug: `ger2-node-01`
 - OpenVPN daemon PID at run: `560097`
 - Status file: `/var/log/openvpn/status.log` (Status Format 3)
@@ -27,3 +27,5 @@
 - No `/root/5vpl.sh` changes.
 - No GER1 changes in this step.
 - PR remains Draft/unmerged.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.

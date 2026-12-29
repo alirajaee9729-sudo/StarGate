@@ -538,9 +538,12 @@ afterwards. Do not supply a panel DSN.
 - [x] Decode synthetic FreeRADIUS exec arguments for two Cisco endpoints,
   L2TP and IKEv2 with a common external session ID. Reject unknown NAS
   addresses and incomplete non-Start counters. Check exact 64-bit totals.
-- [x] Reopen the disk queue after reverse-order ingestion. Deliver the 12
-  events over signed TLS, then replay all 12 with fresh nonces. Verify 12
-  applied ledger entries, four stopped sessions and committed reservations.
+- [x] Add two concurrent OpenVPN clients sharing a name and two separate
+  synthetic WireGuard generations. Reopen the disk queue after reverse-order
+  ingestion. Deliver 24 events over signed TLS and replay with fresh nonces.
+  Verify 24 applied entries, eight stopped sessions and committed reservations.
+  Restore the disposable MariaDB dump into an empty schema, compare ordered
+  dumps and recheck all five protocols. This does not cover live backups.
   Changed content under the same key returns HTTP 409 and stays queued.
 - [x] Resolve the enrollment capability `cisco` for the event protocol
   `ocserv`. Nodes missing this capability are rejected. Keep the protocol

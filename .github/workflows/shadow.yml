@@ -22,4 +22,5 @@ jobs:
       - run: go test -race -count=1 ./...
       - run: sudo apt-get update && sudo apt-get install -y mariadb-server redis-server php-cli
       - run: php -l bin/ovl-radius-source-registry-export.php
+      - run: php -l bin/ovl-node-activate-ger2.php && php scripts/test-activation-scope.php
       - run: python3 scripts/test-radius-shadow.py

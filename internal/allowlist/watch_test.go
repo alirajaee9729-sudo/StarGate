@@ -10,7 +10,7 @@ import (
 
 func TestWatchReloadsArbitraryNumberOfIPs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "allowlist.json")
-	if err := os.WriteFile(path, []byte(`{"allowed_ips":["185.129.203.147"]}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"allowed_ips":["198.51.100.147"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := New(path)
@@ -21,7 +21,7 @@ func TestWatchReloadsArbitraryNumberOfIPs(t *testing.T) {
 	defer cancel()
 	go store.Watch(ctx, 10*time.Millisecond)
 
-	const updated = `{"allowed_ips":["185.129.203.147","185.129.203.143","185.129.203.148","192.0.2.10","192.0.2.11","192.0.2.12","192.0.2.13","192.0.2.14","192.0.2.15","192.0.2.16"]}`
+	const updated = `{"allowed_ips":["198.51.100.147","198.51.100.143","198.51.100.148","192.0.2.10","192.0.2.11","192.0.2.12","192.0.2.13","192.0.2.14","192.0.2.15","192.0.2.16"]}`
 	if err := os.WriteFile(path, []byte(updated), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestWatchReloadsArbitraryNumberOfIPs(t *testing.T) {
 
 func TestWatchKeepsLastKnownGoodSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "allowlist.json")
-	if err := os.WriteFile(path, []byte(`{"allowed_ips":["185.129.203.147"]}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"allowed_ips":["198.51.100.147"]}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	store, err := New(path)
@@ -51,7 +51,7 @@ func TestWatchKeepsLastKnownGoodSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
-	if !store.Allowed("185.129.203.147") {
+	if !store.Allowed("198.51.100.147") {
 		t.Fatal("invalid update replaced the last known-good snapshot")
 	}
 }

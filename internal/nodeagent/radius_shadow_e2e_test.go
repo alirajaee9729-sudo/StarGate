@@ -137,7 +137,8 @@ func runRadiusShadow(t *testing.T, db *sql.DB, cache *redis.Client) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	events := radiusFixtures(t, time.Now().Unix())
+	now := time.Now().Unix()
+	events := append(radiusFixtures(t, now), vpnFixtures(t, now)...)
 	pub, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -145,12 +146,12 @@ func runRadiusShadow(t *testing.T, db *sql.DB, cache *redis.Client) {
 	public := base64.StdEncoding.EncodeToString(pub)
 	memory := &e2eStore{}
 	handler := unifiedshadowapi.Handler{
-		Nodes: e2eNodes{node: unifiedshadowapi.Node{Slug: "test-node", ServerUUID: radiusServer, Status: "active", ServerStatus: "active", PublicKey: public, SourceCIDRs: []string{"127.0.0.1/32"}, Capabilities: map[string]bool{"cisco": true, "l2tp": true, "ikev2": true}}},
+		Nodes: e2eNodes{node: unifiedshadowapi.Node{Slug: "test-node", ServerUUID: radiusServer, Status: "active", ServerStatus: "active", PublicKey: public, SourceCIDRs: []string{"127.0.0.1/32"}, Capabilities: map[string]bool{"cisco": true, "l2tp": true, "ikev2": true, "wireguard": true, "openvpn": true}}},
 		Users: e2eUsers{}, Nonces: &e2eNonces{}, Store: memory,
 	}
 	if db != nil {
 		_, err := db.ExecContext(ctx, `INSERT INTO ovl_nodes(node_uuid,server_uuid,slug,display_name,signing_public_key,source_cidrs_json,capabilities_json,status)
-   VALUES(?,?,'test-node','Fixture',?,'["127.0.0.1/32"]','["cisco","l2tp","ikev2"]','active')`, radiusNode, radiusServer, public)
+   VALUES(?,?,'test-node','Fixture',?,'["127.0.0.1/32"]','["cisco","l2tp","ikev2","wireguard","openvpn"]','active')`, radiusNode, radiusServer, public)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -216,7 +217,7 @@ func runRadiusShadow(t *testing.T, db *sql.DB, cache *redis.Client) {
 		if !errors.As(err, &second) || second.StatusCode != http.StatusConflict {
 			t.Fatalf("new Start key on stopped session: %v", err)
 		}
-		checkRadiusLedger(t, ctx, db, events)
+		checkUnifiedLedger(t, ctx, db, events)
 		if count, err := cache.DBSize(ctx).Result(); err != nil || count != int64(2*len(events)+2) {
 			t.Fatalf("nonce count=%d err=%v", count, err)
 		}
@@ -233,7 +234,7 @@ func runRadiusShadow(t *testing.T, db *sql.DB, cache *redis.Client) {
 	}
 }
 
-func checkRadiusLedger(t *testing.T, ctx context.Context, db *sql.DB, events []nodeagent.UnifiedEvent) {
+func checkUnifiedLedger(t *testing.T, ctx context.Context, db *sql.DB, events []nodeagent.UnifiedEvent) {
 	t.Helper()
 	var total int
 	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM ovl_unified_event_ledger WHERE node_uuid=?", radiusNode).Scan(&total); err != nil || total != len(events) {

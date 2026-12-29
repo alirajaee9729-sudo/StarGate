@@ -17,7 +17,7 @@ directly was not durable because the timer overwrote it on the next run.
 
 ## Repair
 - Backed up the GER1 server row and previous runtime allowlist before change.
-- Updated only server.id=1 after verifying name=ger1 and public ip=185.129.203.147.
+- Updated only server.id=1 after verifying name=ger1 and public ip=198.51.100.147.
 - Set server.api_ip=10.10.10.31; verified no other server already used this value.
 - Kept GER2 server.api_ip=10.10.10.32.
 - The existing exporter then generated exactly 10.10.10.31 and 10.10.10.32.
@@ -49,3 +49,5 @@ OpenVPN status format, quota, session or Agent state was changed.
 No GER1/GER2 Agent, poller, timer for event delivery, or producer was started.
 The legacy three-slot binary allowlist patcher remains separate and its timer
 remains disabled; this repair concerns only the dynamic Go auth API allowlist.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.

@@ -21,10 +21,10 @@ A pre-change snapshot was written before the schema or status mutation:
 
 ## Exact identity activated
 
-- Node UUID: `efa3fdb3-fa6a-49c0-9a63-4d7686806a51`
-- Server UUID: `33f1db00-023c-11f2-835a-000c291a6f9a`
+- Node UUID: `e5cdaca3-eb0a-5996-b901-34bb4eadae64`
+- Server UUID: `60160058-a81e-56a1-b1d3-6f5afb06457f`
 - Slug: `ger2-node-01`
-- Source CIDR: `185.129.203.143/32`
+- Source CIDR: `198.51.100.143/32`
 - Capability: `wireguard` only
 - Transition: `pending` -> `active`
 
@@ -57,3 +57,15 @@ Audit row ID: `1`; actor label: `operator-approved`.
 Implement and test the GER2 WireGuard shadow producer in an offline/test path
 first. Live producer enablement, spool writes from real WireGuard state, and
 network event delivery remain separate approval gates.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.
+
+## Current development prerequisite
+
+The one-shot command now requires a local /etc/ovl/ger2-activation.json
+owned by root with mode 0600 in a protected directory. It must contain only
+node_uuid, server_uuid and endpoint_ip as strings from the approved binding.
+The command checks the exact pending node, slug, capability, source /32,
+registry and endpoint. No file is generated automatically. Run the parser
+test with php scripts/test-activation-scope.php without touching enrollment.
+Historical approval records do not authorize any future activation.

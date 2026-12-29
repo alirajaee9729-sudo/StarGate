@@ -40,6 +40,30 @@ def stop(child):
             child.wait()
 
 
+def verify_restore(client, opts):
+    """Round-trip only the disposable schema on the worker's private socket."""
+    source = "ovl_radius_fixture"
+    restored = "ovl_radius_restored"
+    local = dict(opts, stdout=sp.PIPE, check=True, timeout=20)
+    dump = ["mariadb-dump", *client[1:], "--single-transaction", "--skip-comments",
+            "--skip-dump-date", "--order-by-primary", "--hex-blob", "--skip-add-drop-table"]
+    original = sp.run(dump + [source], **local).stdout
+    if not original:
+        raise RuntimeError("empty fixture dump")
+    sp.run(client + ["-e", "CREATE DATABASE ovl_radius_restored CHARACTER SET utf8mb4 "
+                     "COLLATE utf8mb4_unicode_ci"], **local)
+    sp.run(client + [restored], input=original, **local)
+    if original != sp.run(dump + [restored], **local).stdout:
+        raise RuntimeError("restored schema or data differs from source")
+    query = """SELECT COUNT(*),COUNT(DISTINCT protocol),SUM(state='stopped'),
+               (SELECT COUNT(*) FROM ovl_unified_event_ledger WHERE processing_status='applied')
+               FROM ovl_unified_shadow_sessions"""
+    counts = sp.run(client + ["-BN", restored, "-e", query], **local).stdout.split()
+    if counts != [b"8", b"5", b"8", b"24"]:
+        raise RuntimeError(f"unexpected restored session counts {counts}")
+    print("Restore verified: 5 protocols, 8 stopped sessions, 24 applied events")
+
+
 def exercise(binaries):
     if os.geteuid() == 0:
         raise SystemExit("fixture services require a non-root account")
@@ -88,6 +112,7 @@ def exercise(binaries):
                         {"OVL_TEST_MYSQL_DSN": f"ovl_fixture@unix({db})/ovl_radius_fixture"})
             sp.run([binaries / package, "-test.run", "^" + test + "$", "-test.v",
                     "-test.timeout=55s"], cwd=tmp, env={**env, **settings}, check=True, timeout=60)
+        verify_restore(client, opts)
 
 
 def build_and_run():

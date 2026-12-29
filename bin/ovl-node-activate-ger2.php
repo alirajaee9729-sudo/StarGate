@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 // One-shot, root-only, GER2-specific operator activation. No HTTP route.
 // This changes only ovl_nodes.status and appends an audit row in one transaction.
-if (PHP_SAPI !== 'cli' || (function_exists('posix_geteuid') && posix_geteuid() !== 0)) {
+if (PHP_SAPI !== 'cli' || !function_exists('posix_geteuid') || posix_geteuid() !== 0) {
     fwrite(STDERR, "This command is restricted to root CLI.\n");
     exit(77);
 }
@@ -12,11 +12,20 @@ if (($argv[1] ?? '') !== 'activate-ger2') {
     fwrite(STDERR, "Usage: php bin/ovl-node-activate-ger2.php activate-ger2\n");
     exit(64);
 }
+require_once __DIR__ . '/ovl-activation-scope.php';
+$scopeFile = '/etc/ovl/ger2-activation.json';
+$stat = @lstat($scopeFile);
+if (!$stat || ($stat['mode'] & 0177777) !== 0100600 || $stat['uid'] !== 0 ||
+    $stat['nlink'] !== 1 || $stat['size'] > 2048 || realpath($scopeFile) !== $scopeFile) {
+    fwrite(STDERR, "A private root-owned GER2 activation scope is required.\n");
+    exit(78);
+}
+$scope = ovlActivationScope(file_get_contents($scopeFile));
+define('NODE_UUID', $scope['node_uuid']);
+define('SERVER_UUID', $scope['server_uuid']);
+define('SOURCE_CIDR', $scope['endpoint_ip'] . '/32');
 require_once '/var/www/ovs/lib/config.db.php';
 
-const NODE_UUID = 'efa3fdb3-fa6a-49c0-9a63-4d7686806a51';
-const SERVER_UUID = '33f1db00-023c-11f2-835a-000c291a6f9a';
-const SOURCE_CIDR = '185.129.203.143/32';
 const EXPECTED_SLUG = 'ger2-node-01';
 const ACTOR = 'operator-approved';
 const REASON = 'Explicit operator approval; signed health observation verified; shadow-only GER2 WireGuard enrollment';
@@ -50,7 +59,7 @@ try {
     }
 
     $endpointQuery = $pdo->prepare("SELECT COUNT(*) FROM ovl_radius_endpoints WHERE server_uuid=? AND protocol='wireguard' AND transport='api' AND nas_ip=? AND status='active'");
-    $endpointQuery->execute([SERVER_UUID, '185.129.203.143']);
+    $endpointQuery->execute([SERVER_UUID, $scope['endpoint_ip']]);
     if ((int)$endpointQuery->fetchColumn() !== 1) {
         throw new RuntimeException('GER2 active WireGuard API endpoint mapping is not unique');
     }

@@ -7,8 +7,8 @@ Scope: OpenGate control plane and local GER bootstrap; shadow-only.
 
 Two nodes were created with explicit server UUID mappings and `pending` status:
 
-- GER1 `ger1-node-01`, node UUID `da2943b6-e5ac-4a5e-971d-4660849e3ebb`, server UUID `33f1d666-023c-11f2-835a-000c291a6f9a`, source `185.129.203.147/32`.
-- GER2 `ger2-node-01`, node UUID `efa3fdb3-fa6a-49c0-9a63-4d7686806a51`, server UUID `33f1db00-023c-11f2-835a-000c291a6f9a`, source `185.129.203.143/32`.
+- GER1 `ger1-node-01`, node UUID `2b4f7d68-1c36-5911-a0cd-793bf30ffad6`, server UUID `c9007325-7bcb-54f2-b4d0-0842257e20d9`, source `198.51.100.147/32`.
+- GER2 `ger2-node-01`, node UUID `e5cdaca3-eb0a-5996-b901-34bb4eadae64`, server UUID `60160058-a81e-56a1-b1d3-6f5afb06457f`, source `198.51.100.143/32`.
 
 Both have only the `wireguard` capability. The local Ed25519 keypair on each
 node was generated independently. The 64-byte Go private key encoding is
@@ -23,10 +23,10 @@ pending and zero active rows. The preflight remains blocked, as intended.
 
 ## TLS and ingestion route
 
-The existing self-signed OpenGate API certificate (`185.129.203.142` SAN) was
+The existing self-signed OpenGate API certificate (`198.51.100.142` SAN) was
 copied to each GER as `/etc/ovl/opengate-node-ca.crt`, mode 0644. The unified
 agent config is `/etc/ovl/unified-node-agent.json`, mode 0600, pointing to
-`https://185.129.203.142:7443/internal/unified/session-event`. The durable
+`https://198.51.100.142:7443/internal/unified/session-event`. The durable
 spool directory `/var/lib/ovl-node-agent/spool` exists with mode 0700.
 
 The previous 7443 Apache catch-all sent requests to the legacy PHP service on
@@ -202,3 +202,5 @@ spool drain, auth, quota or RADIUS path was started or modified. GER1
 `83feb700eacc3ca422ec1c916e0de8973c91415184b916d6f1038e8bde5acd26`.
 The matching binary is staged beside it so a later installer run can install
 that exact version. GER2 has no `/root/5vpl.sh` and was not modified for it.
+
+Endpoint addresses and enrollment IDs in these notes are illustrative. Do not use them to configure a node.
