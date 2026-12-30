@@ -1362,13 +1362,26 @@ def l2():
             result.append([Path(p).read_text().strip(),iface])
     return result
 def ike():
-    if 'IKEv2' not in status:return False
+    if status is None: raise ValueError()
     result=[]
-    for block in re.split(r'(?m)^\s*(?=\S+\[\d+\]:\s+ESTABLISHED)',status)[1:]:
-        if not block.startswith('ovl-ikev2-eap['):continue
-        m=re.search(r'remote EAP identity:\s*([^\n]+)',block)
-        if not m:raise ValueError()
-        result.append([m[1].strip().strip("'"),''])
+    current=False
+    seen=False
+    for line in status.splitlines():
+        m=re.match(r"^\s*ovl-ikev2-eap\[\d+\]:\s+ESTABLISHED\b",line)
+        if m:
+            if current: raise ValueError()
+            current=True
+            seen=True
+            continue
+        if current:
+            m=re.match(r"^\s*(?:ovl-ikev2-eap\[\d+\]:\s*)?remote EAP identity:\s*(.*?)\s*$",line,re.I)
+            if m:
+                user=m.group(1).strip().strip("\"'")
+                if not user: raise ValueError()
+                result.append([user,''])
+                current=False
+    if current: raise ValueError()
+    if not seen and not re.search(r"(?m)^\s*ovl-ikev2-eap:\s+.*\bIKEv2\b",status): return False
     return result
 try:status=run('ipsec','statusall')
 except Exception:status=None
