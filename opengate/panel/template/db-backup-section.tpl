@@ -1,8 +1,10 @@
 <section id="dbBackupManager" aria-labelledby="dbmTitle">
   <h2 id="dbmTitle">پشتیبان کامل و بازیابی دیتابیس</h2>
   <p class="dbm-live" role="status">در حال بررسی اتصال زنده…</p>
+  <p>هنگام تهیه پشتیبان، نوشتن روی جدول‌های غیرتراکنشی برای مدت کوتاه منتظر می‌ماند.</p>
   <p>فایل ورودی ابتدا در دیتابیس جداگانه بررسی می‌شود. بازیابی نهایی سرویس‌های احراز هویت را موقتاً متوقف می‌کند و پیش از تغییر پشتیبان می‌گیرد.</p>
   <div class="dbm-actions">
+    <button type="button" class="dbm-export">خروجی کامل</button>
     <button type="button" class="dbm-create">ساخت پشتیبان کامل</button>
     <button type="button" class="dbm-refresh">تازه‌سازی وضعیت و گزارش</button>
   </div>
