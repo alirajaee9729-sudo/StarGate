@@ -1,0 +1,11 @@
+[Unit]
+Description=Read-only OVL node metrics collection
+After=network-online.target mariadb.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/lib/ovl-monitoring/collect-nodes.py
+TimeoutStartSec=infinity
+Nice=15
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
