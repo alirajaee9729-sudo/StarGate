@@ -35,6 +35,7 @@ async function status(){
  for(const l of (d.logs||[]).slice().reverse())logs.append(el('p',fmt(l.at)+' · '+(l.ok?'موفق':'خطا')+' · '+l.message));
 }
 root.querySelector('.dbm-refresh').onclick=()=>run(async()=>{await status();msg.textContent='وضعیت تازه شد.';});
+root.querySelector('.dbm-export').onclick=()=>run(async()=>{const d=await request({action:'create'});await download(d.id);await status();msg.textContent='پشتیبان اعتبارسنجی‌شده آماده دریافت شد.';});
 root.querySelector('.dbm-create').onclick=()=>run(async()=>{const d=await request({action:'create'});choose(d.id);await status();msg.textContent='پشتیبان کامل ساخته و آزمایش شد.';});
 root.querySelector('.dbm-upload').onclick=()=>run(async()=>{
  const f=file.files[0];if(!f)throw Error('فایل را انتخاب کنید');
