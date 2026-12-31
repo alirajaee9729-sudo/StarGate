@@ -329,7 +329,7 @@ class customer {
                 //strtotime('+120 day', $cust->date_end)
                 $this->_db->query($sql);
                 if($this->_db->isDone()) {
-                    AgentAudit::log('change_status', $id, $customerData->profile_name ?? null, $customerData->price ?? null, ['status'=>['before'=>$customerData->status ?? null,'after'=>$status], 'date_end'=>['before'=>$customerData->date_end ?? null,'after'=>$newDateUnix], 'clearing'=>['before'=>$customerData->clearing ?? null,'after'=>$clearing], 'months'=>(int)$month]);
+                    AgentAudit::log('change_status', $id, $customerData->profile_name ?? null, $customerData->price ?? null, ['status'=>['before'=>$customerData->status ?? null,'after'=>$status], 'date_end'=>['before'=>$customerData->date_end ?? null,'after'=>$newDateUnix], 'clearing'=>['before'=>$customerData->clearing ?? null,'after'=>$clearing], 'months'=>(int)$month, 'days_delta'=>($newDateUnix-(int)($customerData->date_end ?? $newDateUnix))/86400]);
                     return true;
                 }
                 return false;
