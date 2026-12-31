@@ -1,0 +1,25 @@
+#fullBackup{direction:rtl;color:#e6f2ff;background:#0d2036;border:1px solid #294660;border-radius:16px;padding:clamp(12px,3vw,24px);margin:16px 0;overflow-wrap:anywhere}
+#fullBackup *{box-sizing:border-box;min-width:0}
+#fullBackup h2,#fullBackup h3{color:#a9d7ff!important}
+#fullBackup h3{font-size:1.08rem;margin:8px 0}
+#fullBackup .fb-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#fullBackup .fb-card{background:#122b44;border:1px solid #315373;border-radius:12px;padding:14px}
+#fullBackup .fb-restore-card{grid-column:1/-1}
+#fullBackup label{display:block;margin:8px 0}
+#fullBackup input:not([type=checkbox]){display:block;width:100%;max-width:100%;padding:8px;border:1px solid #426483;border-radius:8px;background:#091b2f;color:#fff}
+#fullBackup button{border:1px solid #426483;background:#183852;color:#d9ecff;border-radius:9px;padding:8px 12px;min-height:42px;margin:4px}
+#fullBackup .fb-restore{background:#542c34;border-color:#a35963;color:#ffe3e7}
+#fullBackup .fb-mapping{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:8px}
+#fullBackup .fb-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border-bottom:1px solid #31506d;padding:8px 0}
+#fullBackup .fb-note,#fullBackup .fb-message,#fullBackup .fb-target{color:#b9d5ee}
+#fullBackup .fb-logs{max-height:340px;overflow:auto}
+#database .ovlp .ovlp-line{gap:8px}
+@media(max-width:650px){#fullBackup .fb-grid{grid-template-columns:1fr}#fullBackup button{width:100%;margin:4px 0}#fullBackup .fb-row{display:grid;grid-template-columns:1fr}#database .ovlp .ovlp-line{align-items:flex-start}}
+
+.db-center-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;align-items:start;direction:rtl}
+.db-center-grid>section{min-width:0;margin:0}
+.db-center-grid>#fullBackup{grid-column:1/-1}
+.db-center-grid #dbBackupManager{direction:rtl;background:#0d2036;border:1px solid #294660;border-radius:16px;padding:clamp(12px,3vw,24px);color:#e6f2ff;overflow-wrap:anywhere}
+.db-center-grid #dbBackupManager .dbm-actions{display:grid}
+.db-center-grid .ovlp .ovlp-line{overflow-wrap:anywhere}
+@media(max-width:900px){.db-center-grid{grid-template-columns:minmax(0,1fr)}}
