@@ -7,7 +7,7 @@ if (!$users->isLoggedIn() || !$users->isMainAdmin()) maintenanceReply(403,['ok'=
 if ($_SERVER['REQUEST_METHOD']!=='POST') maintenanceReply(405,['ok'=>false]);
 $body=json_decode(file_get_contents('php://input',false,null,0,8193),true);
 if (!is_array($body) || !is_string($body['csrf'] ?? null) || !hash_equals($_SESSION['brand_csrf'],$body['csrf'])) maintenanceReply(403,['ok'=>false]);
-if (!in_array($body['action'] ?? '',['status','save','dry-run'],true)) maintenanceReply(400,['ok'=>false]);
+if (!in_array($body['action'] ?? '',['status','save'],true)) maintenanceReply(400,['ok'=>false]);
 unset($body['csrf']);
 $proc=proc_open(['sudo','-n','/usr/local/sbin/ovl-maintenance-control'],[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
 if (!$proc) maintenanceReply(503,['ok'=>false]);
