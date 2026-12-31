@@ -236,6 +236,13 @@
                 </div>
                 <div class="tab-pane fade" id="monitoring" role="tabpanel" aria-labelledby="monitoring-tab">
                     <section class="ovlp" data-panel="monitoring">در حال دریافت اطلاعات…</section>
+                    <section id="nodeMonitor" aria-labelledby="nodeMonitorTitle">
+                      <div class="nm-toolbar"><h2 id="nodeMonitorTitle">مانیتورینگ سرورهای متصل</h2>
+                        <button type="button">تازه‌سازی</button></div>
+                      <p class="nm-status" role="status">در حال دریافت اطلاعات…</p>
+                      <div class="nm-grid"></div>
+                      <p class="nm-muted">وضعیت پروتکل‌ها نشان‌دهنده وضعیت سرویس روی سرور است. تعداد نشست‌ها از گزارش زنده پنل دریافت می‌شود.</p>
+                    </section>
                 </div>
                 <div class="tab-pane fade" id="maintenance" role="tabpanel" aria-labelledby="maintenance-tab">
                     <section class="ovlp" id="maintenanceManager" data-csrf="{$brand_csrf}">
@@ -354,4 +361,6 @@ document.addEventListener('DOMContentLoaded',function(){
 });
 </script>{/literal}
 <script src="asset/js/maintenance-manager.js?v=2" defer></script>
+<link rel="stylesheet" href="asset/css/node-monitor.css?v=1">
+<script src="asset/js/node-monitor.js?v=1" defer></script>
 {include file="global/footer.tpl"}
