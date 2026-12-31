@@ -5,7 +5,8 @@ from pathlib import Path
 C=runpy.run_path('/usr/local/sbin/ovl-db-control',run_name='ovl_library')
 B=C['B'];sql=C['sql'];atomic=C['atomic'];audit=C['audit']
 def system(*args):
- return subprocess.run(['systemctl',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=120)
+ try:return subprocess.run(['systemctl',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=120)
+ except subprocess.SubprocessError:raise RuntimeError('خطای سرویس '+ ' '.join(args)) from None
 def active(u):
  return subprocess.check_output(['systemctl','show',u,'-p','ActiveState','--value'],text=True).strip() in ('active','activating','reloading')
 def state(s,**kw):atomic(B/'restore-state.json',dict(state=s,at=int(time.time()),**kw))
@@ -45,18 +46,19 @@ def main():
    system('start','ovs-auth-redis-sync.service')
    state('success',id=i,backup=backup)
    audit('restore',True,'بازیابی کامل انجام شد؛ پشتیبان پیش از بازیابی محفوظ است')
-  except Exception:
+  except Exception as exc:
+   reason=str(exc) if isinstance(exc,(ValueError,RuntimeError)) and any('\u0600'<=ch<='\u06ff' for ch in str(exc)) else type(exc).__name__
    if changed and backup:
     try:
      apply(backup);system('start','ovs-auth-redis-sync.service')
      state('rolled_back',id=i,backup=backup)
-     audit('restore',False,'بازیابی ناموفق بود؛ پشتیبان پیش از عملیات بازگردانده شد')
+     audit('restore',False,'بازیابی ناموفق بود؛ پشتیبان پیش از عملیات بازگردانده شد. علت: '+reason)
     except Exception:
      safe=False;state('rollback_failed',id=i,backup=backup)
-     audit('restore',False,'بازگشت خودکار ناموفق بود؛ سرویس‌های متوقف‌شده نیازمند بررسی مدیر هستند')
+     audit('restore',False,'بازگشت خودکار ناموفق بود؛ سرویس‌های متوقف‌شده نیازمند بررسی مدیر هستند. علت اولیه: '+reason)
    else:
     state('aborted',id=i,backup=backup)
-    audit('restore',False,'پیش‌نیاز یا پشتیبان ناموفق بود؛ ورود به دیتابیس آغاز نشد')
+    audit('restore',False,'پیش‌نیاز یا پشتیبان ناموفق بود؛ ورود به دیتابیس آغاز نشد. علت: '+reason)
   finally:
    if safe:
     failures=[]
