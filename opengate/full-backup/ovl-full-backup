@@ -1,0 +1,510 @@
+#!/usr/bin/python3
+"""Portable, authenticated OpenGate migration bundles. Root only."""
+import os,sys,json,hashlib,tarfile,tempfile,stat,shutil,subprocess,re,glob,ipaddress,socket,fcntl,runpy,grp,pwd,time,secrets,posixpath,getpass
+from pathlib import Path
+from cryptography.hazmat.primitives.ciphers import Cipher,algorithms,modes
+C=runpy.run_path('/usr/local/sbin/ovl-db-control',run_name='db_library')
+B=Path('/var/backups/ovl-full'); R=Path('/run/ovl-full')
+MAGIC=b'OVLFULL1'; LIMIT=2*1024**3
+EXACT={'/root/.ssh/id_rsa','/root/.ssh/id_rsa.pub','/root/.ssh/known_hosts',
+ '/var/backups/ovl-db/signing.key','/etc/redis/redis.conf','/etc/ovl-dashboard.json',
+ '/etc/cron.d/ovl-panel-status','/etc/apache2/ports.conf','/usr/local/sbin/opengate-maintenance','/etc/systemd/system/restart-ovs.service'}
+TREES=['/var/www/ovs','/usr/local/ovs','/usr/local/lib/ovl','/usr/local/lib/ovl-monitoring',
+ '/etc/ovl','/etc/ovs','/etc/freeradius','/etc/letsencrypt','/opt/ovl-tools/rebuilt-api',
+ '/etc/apache2/mods-enabled']
+PATTERNS=['/usr/local/sbin/ovl-*','/etc/sudoers.d/ovl-*',
+ '/etc/systemd/system/ovl-*','/etc/systemd/system/ovs*','/etc/systemd/system/go-*',
+ '/etc/systemd/system/opengate-*','/etc/apache2/sites-available/ovl*','/etc/apache2/sites-enabled/ovl*']
+def audit(action,ok,message):
+ with (B/'audit.jsonl').open('a') as f:
+  f.write(json.dumps(dict(at=int(time.time()),action=action,ok=ok,message=message),ensure_ascii=False)+'\n')
+ os.chmod(B/'audit.jsonl',0o600)
+def atomic(p,data):
+ fd,n=tempfile.mkstemp(dir=p.parent)
+ try:
+  with os.fdopen(fd,'w') as f:json.dump(data,f,ensure_ascii=False)
+  os.replace(n,p)
+ finally:
+  if os.path.exists(n):os.unlink(n)
+def cmd(args,**kw):
+ return subprocess.run(args,check=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=kw.pop('timeout',60),**kw).stdout
+def allowed(p):
+ import fnmatch
+ if not isinstance(p,str) or not p.startswith('/') or posixpath.normpath(p)!=p:return False
+ if p in EXACT or any(p==t or p.startswith(t+'/') for t in TREES):return True
+ for pattern in PATTERNS:
+  parent,mask=posixpath.split(pattern)
+  if not p.startswith(parent+'/'):continue
+  tail=p[len(parent)+1:];first=tail.split('/')[0]
+  if fnmatch.fnmatchcase(first,mask) and ('/' not in tail or parent=='/etc/systemd/system'):return True
+ return False
+def excluded(p):
+ n=posixpath.basename(p)
+ return (any(x in p.split('/') for x in ['.git','__pycache__','compile','cache','logs','log']) or
+         bool(re.search(r'(\.bak|\.pre-|\.backup|\.pyc$|\.swp$|~$)',n)) or
+         n.endswith(('.lock','.tmp','.log')))
+def roots():
+ out=set(EXACT)|set(TREES)
+ for pattern in PATTERNS:out.update(glob.glob(pattern))
+ return sorted(p for p in out if os.path.lexists(p) and not excluded(p))
+def sha(p):
+ h=hashlib.sha256()
+ with open(p,'rb') as f:
+  for b in iter(lambda:f.read(1048576),b''):h.update(b)
+ return h.hexdigest()
+def owner(st):
+ return (pwd.getpwuid(st.st_uid).pw_name,grp.getgrgid(st.st_gid).gr_name)
+def collect():
+ entries={}
+ def visit(p):
+  if not allowed(p) or excluded(p) or p in entries:return
+  st=os.lstat(p);u,g=owner(st)
+  d=dict(path=p,mode=stat.S_IMODE(st.st_mode)&0o777,user=u,group=g)
+  if stat.S_ISLNK(st.st_mode):
+   target=os.readlink(p);resolved=posixpath.normpath(posixpath.join(posixpath.dirname(p),target))
+   if not allowed(resolved) and not (p.startswith('/etc/apache2/mods-enabled/') and resolved.startswith('/etc/apache2/mods-available/')):
+    raise ValueError('پیوند خارج از محدوده: '+p)
+   d.update(type='link',target=target)
+  elif stat.S_ISREG(st.st_mode):d.update(type='file',sha256=sha(p),size=st.st_size)
+  elif stat.S_ISDIR(st.st_mode):d.update(type='dir')
+  else:return
+  entries[p]=d
+  if d['type']=='dir':
+   for child in sorted(os.listdir(p)):visit(p+'/'+child)
+ for p in roots():visit(p)
+ return [entries[p] for p in sorted(entries)]
+def ips():
+ data=json.loads(cmd(['ip','-j','address']))
+ return sorted({a['local'] for x in data for a in x['addr_info'] if a['family']=='inet' and a['scope']=='global'})
+def platform():
+ vals={}
+ for line in Path('/etc/os-release').read_text().splitlines():
+  if '=' in line:
+   k,v=line.split('=',1);vals[k]=v.strip('"')
+ return dict(os=vals.get('ID','')+'-'+vals.get('VERSION_ID',''),arch=os.uname().machine,
+  mariadb=C['sql']('SELECT VERSION()').split('-')[0].rsplit('.',1)[0],
+  php=cmd(['php','-r','echo PHP_MAJOR_VERSION,".",PHP_MINOR_VERSION;']).decode())
+def units():
+ data=cmd(['systemctl','list-unit-files','--no-legend','--no-pager']).decode()
+ out={}
+ for line in data.splitlines():
+  x=line.split()
+  if len(x)>=2 and re.fullmatch(r'(?:(?:ovl-|ovs-|go-|opengate-)[A-Za-z0-9_.@-]+|ovs|restart-ovs)\.(service|timer)',x[0]):
+   out[x[0]]=x[1]
+ return out
+ACCOUNTS=[('ogadmin','localhost'),('ovl_runtime','localhost'),('ovl_runtime','127.0.0.1')]
+def accounts():
+ lines=[]
+ for user,host in ACCOUNTS:
+  exists=C['sql']("SELECT COUNT(*) FROM mysql.user WHERE User='"+user+"' AND Host='"+host+"'")
+  if exists=='0':continue
+  who="\x60"+user+"\x60@\x60"+host+"\x60"
+  create=C['sql']("SHOW CREATE USER '"+user+"'@'"+host+"'")
+  if not create.startswith('CREATE USER '):raise ValueError('تعریف حساب معتبر نیست')
+  lines.append(create.replace('CREATE USER ','CREATE OR REPLACE USER ',1)+';')
+  for line in C['sql']("SHOW GRANTS FOR '"+user+"'@'"+host+"'").splitlines():
+   if not line.startswith('GRANT ') or (' TO '+who) not in line:raise ValueError('مجوز حساب معتبر نیست')
+   lines.append(line+';')
+ return '\n'.join(lines)+'\n'
+def validate_accounts(data):
+ for line in data.splitlines():
+  if not line:continue
+  if '\n' in line or ';' in line[:-1] or not line.endswith(';'):raise ValueError('حساب نامعتبر')
+  valid=False
+  for u,h in ACCOUNTS:
+   who='\x60'+u+'\x60@\x60'+h+'\x60'
+   if line.startswith('CREATE OR REPLACE USER '+who+' ') or (line.startswith('GRANT ') and ' TO '+who in line):valid=True
+  if not valid:raise ValueError('حساب نامعتبر')
+def derive(p,salt):
+ if not isinstance(p,str) or not 12<=len(p)<=256:raise ValueError('گذرواژه حداقل ۱۲ نویسه لازم دارد')
+ return hashlib.scrypt(p.encode(),salt=salt,n=32768,r=8,p=1,dklen=32,maxmem=128*1024**2)
+def encrypt(src,dst,password):
+ salt=secrets.token_bytes(16);nonce=secrets.token_bytes(12);head=MAGIC+salt+nonce
+ enc=Cipher(algorithms.AES(derive(password,salt)),modes.GCM(nonce)).encryptor()
+ enc.authenticate_additional_data(head)
+ with open(src,'rb') as f,open(dst,'wb') as o:
+  o.write(head)
+  for b in iter(lambda:f.read(1048576),b''):o.write(enc.update(b))
+  o.write(enc.finalize());o.write(enc.tag)
+def decrypt(src,dst,password):
+ size=os.path.getsize(src)
+ if not 52<size<=LIMIT:raise ValueError('اندازه بسته معتبر نیست')
+ with open(src,'rb') as f:
+  head=f.read(36)
+  if head[:8]!=MAGIC:raise ValueError('قالب فول بکاپ معتبر نیست')
+  f.seek(-16,2);tag=f.read(16);f.seek(36)
+  dec=Cipher(algorithms.AES(derive(password,head[8:24])),modes.GCM(head[24:36],tag)).decryptor()
+  dec.authenticate_additional_data(head);left=size-52
+  try:
+   with open(dst,'wb') as o:
+    while left:
+     b=f.read(min(1048576,left))
+     if not b:raise ValueError()
+     o.write(dec.update(b));left-=len(b)
+    o.write(dec.finalize())
+  except Exception:raise ValueError('گذرواژه نادرست است یا بسته آسیب دیده') from None
+def active_units():
+ data=cmd(['systemctl','list-units','--all','--no-legend','--plain','--no-pager']).decode()
+ return [x.split()[0] for x in data.splitlines() if len(x.split())>=3 and x.split()[2] in ('active','activating') and (x.split()[0] in ('apache2.service','freeradius.service','redis-server.service','restart-ovs.service','ovs.service') or re.fullmatch(r'(?:ovl-|ovs-|go-|opengate-)[A-Za-z0-9_.@-]+\.(service|timer)',x.split()[0]))]
+def export(dst,password,active=None):
+ C['supported']()
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  td=Path(td);db=td/'database.sql';C['consistent_dump'](db)
+  acc=accounts().encode();validate_accounts(acc.decode())
+  entries=collect()
+  manifest=dict(format=1,created=int(time.time()),hostname=socket.gethostname(),platform=platform(),
+    addresses=ips(),units=units(),active=active if active is not None else active_units(),files=entries,database_sha256=sha(db),
+    accounts_sha256=hashlib.sha256(acc).hexdigest(),schema=C['schema']('opengate'))
+  tg=td/'bundle.tar.gz'
+  with tarfile.open(tg,'w:gz',compresslevel=3) as tar:
+   import io
+   for name,data in [('manifest.json',json.dumps(manifest,ensure_ascii=False).encode()),('accounts.sql',acc)]:
+    info=tarfile.TarInfo(name);info.size=len(data);info.mode=0o600;tar.addfile(info,io.BytesIO(data))
+   tar.add(db,arcname='database.sql',recursive=False)
+   for e in entries:
+    if e['type']=='file':tar.add(e['path'],arcname='files'+e['path'],recursive=False)
+  if tg.stat().st_size>LIMIT-52:raise ValueError('بسته بیش از حد بزرگ است')
+  encrypt(tg,dst,password)
+ # Verify the encrypted output and restore the SQL in an isolated schema.
+ with tempfile.TemporaryDirectory(dir=B) as td:unpack(dst,password,Path(td),True)
+def stage_db(raw,manifest,out):
+ s=secrets.token_hex(8);db='ovlrestore_'+s;u='ovlr_'+s;pw=secrets.token_hex(24)
+ try:
+  C['sql']("CREATE DATABASE "+db+" CHARACTER SET utf8mb4")
+  C['sql']("CREATE USER '"+u+"'@'localhost' IDENTIFIED BY '"+pw+"'")
+  C['sql']("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES, LOCK TABLES ON "+db+".* TO '"+u+"'@'localhost'")
+  C['loadsql'](raw,db,u,pw)
+  for table,col in [('TRIGGERS','TRIGGER_SCHEMA'),('ROUTINES','ROUTINE_SCHEMA'),('EVENTS','EVENT_SCHEMA'),('VIEWS','TABLE_SCHEMA')]:
+   if C['sql']("SELECT COUNT(*) FROM information_schema."+table+" WHERE "+col+"='"+db+"'")!='0':raise ValueError('اشیای دیتابیس پشتیبانی نمی‌شوند')
+  if C['schema'](db)!=manifest['schema']:raise ValueError('ساختار دیتابیس بسته تأیید نشد')
+  C['check_data'](db)
+  with out.open('wb') as f:
+   subprocess.run(['mariadb-dump','--no-defaults','--protocol=socket','--quick','--skip-lock-tables','--skip-triggers','--skip-routines','--skip-events','--hex-blob','--default-character-set=utf8mb4',db],stdout=f,stderr=subprocess.PIPE,check=True,timeout=180)
+ finally:
+  C['sql']("DROP DATABASE IF EXISTS "+db)
+  C['sql']("DROP USER IF EXISTS '"+u+"'@'localhost'")
+def unpack(src,password,td,checkdb=True):
+ enc=td/'plain.tar.gz';decrypt(src,enc,password)
+ seen=set();total=0;manifest=None;files={}
+ with tarfile.open(enc,'r:gz') as tar:
+  for m in tar:
+   if not m.isfile() or m.name in seen or m.size<0:raise ValueError('ساختار بسته معتبر نیست')
+   seen.add(m.name);total+=m.size
+   if total>LIMIT or len(seen)>100000:raise ValueError('حجم بسته بیش از حد است')
+   if m.name in ('manifest.json','accounts.sql','database.sql'):
+    dest=td/m.name
+   elif m.name.startswith('files/') and allowed('/'+m.name[6:]) and not excluded('/'+m.name[6:]):
+    dest=td/('f'+str(len(files)));files['/'+m.name[6:]]=dest
+   else:raise ValueError('مسیر غیرمجاز در بسته')
+   with tar.extractfile(m) as f,dest.open('wb') as o:shutil.copyfileobj(f,o,1048576)
+ if not all((td/x).is_file() for x in ['manifest.json','accounts.sql','database.sql']):raise ValueError('بسته ناقص است')
+ if (td/'manifest.json').stat().st_size>32*1024**2:raise ValueError('فهرست بسته بزرگ است')
+ manifest=json.loads((td/'manifest.json').read_text())
+ if manifest.get('format')!=1 or manifest.get('platform')!=platform():raise ValueError('نسخه سیستم‌عامل، معماری، PHP یا MariaDB سازگار نیست')
+ if sha(td/'database.sql')!=manifest['database_sha256'] or sha(td/'accounts.sql')!=manifest['accounts_sha256']:raise ValueError('هش دیتابیس نامعتبر است')
+ validate_accounts((td/'accounts.sql').read_text())
+ entries=manifest['files'];paths=set()
+ for e in entries:
+  p=e['path']
+  if not allowed(p) or excluded(p) or p in paths:raise ValueError('مسیر فایل نامعتبر است')
+  paths.add(p)
+  if e['type'] not in ('file','dir','link') or not 0<=e['mode']<=0o777:raise ValueError('مشخصات فایل نامعتبر است')
+  pwd.getpwnam(e['user']);grp.getgrnam(e['group'])
+  if e['type']=='file' and (p not in files or sha(files[p])!=e['sha256']):raise ValueError('هش فایل نامعتبر است')
+  if e['type']=='link':
+   target=posixpath.normpath(posixpath.join(posixpath.dirname(p),e['target']))
+   if not allowed(target) and not (p.startswith('/etc/apache2/mods-enabled/') and target.startswith('/etc/apache2/mods-available/')):raise ValueError('پیوند نامعتبر است')
+ kinds={e['path']:e['type'] for e in entries}
+ for p in paths:
+  if any(str(q) in kinds and kinds[str(q)]!='dir' for q in Path(p).parents):raise ValueError('مسیر والد نامعتبر است')
+ if set(files)!={e['path'] for e in entries if e['type']=='file'}:raise ValueError('فهرست فایل‌ها نامعتبر است')
+ if checkdb:stage_db(td/'database.sql',manifest,td/'canonical.sql')
+ return manifest,files
+
+def text_config(p):
+ return (p.startswith(('/etc/ovl/','/etc/ovs/','/etc/freeradius/','/etc/apache2/sites-available/','/etc/cron.d/')) or
+         p=='/etc/apache2/ports.conf' or p=='/var/www/ovs/lib/config.local.php')
+def mapping_check(m,manifest):
+ if not isinstance(m,dict):raise ValueError('نگاشت IP نامعتبر است')
+ src=set(manifest['addresses']);local=set(ips())
+ if set(m)-src:raise ValueError('IP مبدأ نامعتبر است')
+ for ip in src:
+  value=m.get(ip,ip if ip in local else None)
+  if value is None:raise ValueError('نگاشت IP مبدأ را مشخص کنید')
+  if value!='keep':
+   try:ipaddress.IPv4Address(value)
+   except ValueError:raise ValueError('IP مقصد نامعتبر است')
+ return {k:v for k,v in m.items() if v not in ('keep',k)}
+def replace_ip(data,m):
+ for a,b in m.items():
+  data=re.sub(rb'(?<![0-9.])'+re.escape(a.encode())+rb'(?![0-9.])',b.encode(),data)
+ return data
+def parent_safe(p):
+ for q in Path(p).parents:
+  if q.is_symlink():raise ValueError('مسیر مقصد دارای پیوند است: '+str(q))
+def key_conflicts(manifest,files):
+ for e in manifest['files']:
+  p=e['path']
+  if p in ('/root/.ssh/id_rsa','/root/.ssh/id_rsa.pub','/root/.ssh/known_hosts') and os.path.lexists(p):
+   if e['type']!='file' or os.path.islink(p) or sha(p)!=e['sha256']:
+    raise ValueError('کلید یا known_hosts مقصد متفاوت است؛ پیش از بازیابی آن را بررسی کنید')
+def put(manifest,files,mapping,force=False):
+ if not force:key_conflicts(manifest,files)
+ for e in sorted(manifest['files'],key=lambda x:(x['path'].count('/'),x['type']!='dir')):
+  p=Path(e['path']);parent_safe(p)
+  p.parent.mkdir(parents=True,exist_ok=True,mode=0o755)
+  uid=pwd.getpwnam(e['user']).pw_uid;gid=grp.getgrnam(e['group']).gr_gid
+  if e['type']=='dir':
+   if p.is_symlink() or (p.exists() and not p.is_dir()):raise ValueError('نوع مسیر مقصد متفاوت است')
+   p.mkdir(exist_ok=True);os.chown(p,uid,gid);os.chmod(p,e['mode']);continue
+  if p.is_dir() and not p.is_symlink():raise ValueError('نوع مسیر مقصد متفاوت است')
+  fd,tmp=tempfile.mkstemp(dir=p.parent)
+  os.close(fd);tmp=Path(tmp)
+  try:
+   if e['type']=='link':
+    tmp.unlink();os.symlink(e['target'],tmp);os.lchown(tmp,uid,gid)
+   else:
+    src=files[str(p)]
+    if mapping and text_config(str(p)) and src.stat().st_size<=8*1024**2:
+     tmp.write_bytes(replace_ip(src.read_bytes(),mapping))
+    else:shutil.copyfile(src,tmp)
+    os.chown(tmp,uid,gid);os.chmod(tmp,e['mode'])
+   os.replace(tmp,p)
+  finally:
+   if os.path.lexists(tmp):tmp.unlink()
+def sqlfile(p,db):
+ C['loadsql'](p,db)
+def apply_db(td):
+ C['sql']('DROP DATABASE IF EXISTS opengate')
+ C['sql']('CREATE DATABASE opengate CHARACTER SET utf8mb4')
+ sqlfile(td/'canonical.sql','opengate')
+ sqlfile(td/'accounts.sql','mysql')
+ if C['sql']('SELECT 1')!='1':raise ValueError('بررسی دیتابیس ناموفق بود')
+ C['check_data']('opengate')
+def unit_active(u):
+ return cmd(['systemctl','show',u,'-p','ActiveState','--value']).decode().strip() in ('active','activating','reloading')
+def system(*args):
+ try:cmd(['systemctl',*args],timeout=120)
+ except subprocess.SubprocessError:raise ValueError('خطای سرویس '+ ' '.join(args)) from None
+def pause():
+ timerout=cmd(['systemctl','list-units','--type=timer','--state=active','--no-legend','--plain']).decode()
+ timers=[l.split()[0] for l in timerout.splitlines() if l.split() and l.split()[0].startswith(('ovl-','ovs-','opengate-','ovs.timer'))]
+ services=['apache2.service','freeradius.service','go-auth-api.service','go-status-api.service',
+  'ovl-wg-api.service','ovl-unified-shadow-api.service','restart-ovs.service','ovs.service','redis-server.service']
+ stopped=[]
+ try:
+  for u in timers:
+   system('stop',u);stopped.append(u)
+  deadline=time.monotonic()+180
+  jobs=[t.removesuffix('.timer')+'.service' for t in timers]
+  while any(unit_active(u) for u in jobs):
+   if time.monotonic()>deadline:raise ValueError('اجرای کار زمان‌بندی‌شده هنوز پایان نیافته است')
+   time.sleep(1)
+  for u in services:
+   if unit_active(u):system('stop',u);stopped.append(u)
+  return stopped
+ except Exception:
+  for u in reversed(stopped):
+   try:system('start',u)
+   except Exception:pass
+  raise
+def validate_configs(manifest,files):
+ for p,src in files.items():
+  if p.startswith('/etc/sudoers.d/'):cmd(['visudo','-cf',str(src)])
+def activate(manifest):
+ system('daemon-reload')
+ cmd(['apache2ctl','configtest'])
+ cmd(['freeradius','-XC'],timeout=60)
+ system('start','redis-server.service')
+ system('start','ovs-auth-redis-sync.service')
+ active=set(manifest.get('active',[]))
+ core=['go-auth-api.service','go-status-api.service','ovl-wg-api.service','ovl-unified-shadow-api.service',
+       'freeradius.service','apache2.service','ovs.service','restart-ovs.service']
+ for u in core:
+  if u in active:
+   system('start',u)
+   if not unit_active(u):raise ValueError('سرویس فعال نشد '+u)
+ for u,state in manifest['units'].items():
+  if u in ('ovl-full-restore.service','ovl-db-restore.service'):continue
+  if state=='enabled':system('enable',u)
+  elif state=='disabled':system('disable',u)
+  if u.endswith('.timer') and u in active:system('start',u)
+  elif u.endswith('.service') and u in active and u not in core and u!='ovs-auth-redis-sync.service':
+   system('start',u)
+ # Check enrolled nodes over the same verified SSH channel used by monitoring.
+ rows=C['sql']("SELECT DISTINCT s.api_ip FROM server s JOIN ovl_nodes n USING(server_uuid) WHERE n.status='active' AND s.api_ip IS NOT NULL AND s.api_ip<>''").splitlines()
+ for addr in rows:
+  ipaddress.ip_address(addr)
+  try:cmd(['ssh','-T','-oBatchMode=yes','-oStrictHostKeyChecking=yes','-oConnectTimeout=4','-p','1010','root@'+addr,'true'],timeout=8)
+  except subprocess.SubprocessError:raise ValueError('ارتباط SSH با یکی از سرورهای ثبت‌شده تأیید نشد') from None
+def finish_old(stopped):
+ for u in reversed(stopped):system('start',u)
+def store_bundle(src,kind):
+ i=sha(src);dst=B/(i+'.ovlfull')
+ if not dst.exists():shutil.copyfile(src,dst);os.chmod(dst,0o600)
+ return i
+def bundle(i):
+ if not isinstance(i,str) or not re.fullmatch('[0-9a-f]{64}',i):raise ValueError('شناسه نامعتبر')
+ p=B/(i+'.ovlfull')
+ if not p.is_file() or p.is_symlink() or sha(p)!=i:raise ValueError('بسته معتبر نیست')
+ return p
+def summary(m):
+ return dict(hostname=m['hostname'],created=m['created'],platform=m['platform'],addresses=m['addresses'],files=len(m['files']))
+def inspect(src,password):
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  m,files=unpack(src,password,Path(td),True)
+  validate_configs(m,files)
+  return summary(m)
+def restore_worker():
+ time.sleep(3)
+ with (B/'lock').open('a') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX)
+  pending=R/'pending.json'
+  req=json.loads(pending.read_text());pending.unlink()
+  password=req['password'];src=bundle(req['id'])
+  def state(s,**kw):atomic(B/'state.json',dict(state=s,at=int(time.time()),**kw))
+  state('validating')
+  with tempfile.TemporaryDirectory(dir=B) as td, tempfile.TemporaryDirectory(dir=B) as oldtd:
+   td=Path(td);oldtd=Path(oldtd)
+   m,files=unpack(src,password,td,True);validate_configs(m,files)
+   mapping=mapping_check(req['mapping'],m)
+   if not req.get('ack'):raise ValueError('تأیید لازم است')
+   if not req.get('force_keys'):key_conflicts(m,files)
+   for e in m['files']:parent_safe(e['path'])
+   stopped=[];backup=None;changed=False;safe=True
+   try:
+    previous_active=active_units();state('stopping');stopped=pause()
+    state('backup')
+    pre=oldtd/'pre.ovlfull';export(pre,password,previous_active);backup=store_bundle(pre,'pre')
+    state('restoring',backup=backup);changed=True
+    put(m,files,mapping,bool(req.get('force_keys')));apply_db(td);activate(m)
+    state('success',backup=backup);audit('restore',True,'بازیابی کامل انجام شد')
+   except Exception as e:
+    if changed and backup:
+     try:
+      pause()
+      rb=oldtd/'rollback';rb.mkdir()
+      old,oldfiles=unpack(bundle(backup),password,rb,True)
+      # Remove only paths newly introduced by this restore.
+      oldpaths={e['path'] for e in old['files']}
+      for e in sorted(m['files'],key=lambda x:x['path'].count('/'),reverse=True):
+       p=Path(e['path'])
+       parent_safe(p)
+       if str(p) not in oldpaths and os.path.lexists(p):
+        if p.is_dir() and not p.is_symlink():
+         try:p.rmdir()
+         except OSError:pass
+        else:p.unlink()
+      put(old,oldfiles,{},True);apply_db(rb);activate(old)
+      state('rolled_back',backup=backup);audit('restore',False,'بازیابی ناموفق بود؛ نسخه پیشین بازگردانده شد')
+     except Exception:
+      safe=False;state('rollback_failed',backup=backup);audit('restore',False,'بازگشت ناموفق بود؛ بررسی مدیر لازم است')
+    else:
+     state('aborted',backup=backup);audit('restore',False,'بازیابی پیش از تغییر داده متوقف شد')
+     try:finish_old(stopped)
+     except Exception:state('service_start_failed',backup=backup)
+   finally:
+    # On success source services have already been activated. On rollback the
+    # old services have been activated. A failed rollback stays stopped.
+    pass
+def api(req,stream):
+ a=req.get('action')
+ if a=='status':
+  items=[]
+  for p in B.glob('*.json'):
+   if re.fullmatch('[0-9a-f]{64}',p.stem):
+    try:
+     if (B/(p.stem+'.ovlfull')).is_file():items.append(json.loads(p.read_text()))
+    except Exception:pass
+  return dict(hostname=socket.gethostname(),addresses=ips(),platform=platform(),
+   backups=sorted(items,key=lambda x:x['created'],reverse=True)[:20],
+   logs=[json.loads(x) for x in (B/'audit.jsonl').read_text().splitlines()[-30:]] if (B/'audit.jsonl').exists() else [],
+   state=json.loads((B/'state.json').read_text()) if (B/'state.json').exists() else None)
+ if a=='download':
+  with bundle(req['id']).open('rb') as f:shutil.copyfileobj(f,sys.stdout.buffer,1048576)
+  return None
+ password=req.get('password','')
+ if a=='export':
+  with tempfile.TemporaryDirectory(dir=B) as td:
+   p=Path(td)/'export.ovlfull';export(p,password);i=store_bundle(p,'export')
+   atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),bytes=bundle(i).stat().st_size))
+   audit('export',True,'فول بکاپ رمزگذاری و اعتبارسنجی شد');return dict(id=i)
+ if a=='stage':
+  with tempfile.TemporaryDirectory(dir=B) as td:
+   p=Path(td)/'upload.ovlfull'
+   with p.open('wb') as f:
+    n=0
+    for b in iter(lambda:stream.read(1048576),b''):
+     n+=len(b)
+     if n>LIMIT:raise ValueError('بسته بزرگ است')
+     f.write(b)
+   info=inspect(p,password);i=store_bundle(p,'upload')
+   atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),bytes=bundle(i).stat().st_size))
+   audit('stage',True,'فول بکاپ ورودی اعتبارسنجی شد');return dict(id=i,info=info)
+ if a=='inspect':return dict(info=inspect(bundle(req['id']),password))
+ if a=='restore':
+  if req.get('confirm')!=socket.gethostname() or req.get('ack') is not True:raise ValueError('تأیید مقصد لازم است')
+  info=inspect(bundle(req['id']),password)
+  with tempfile.TemporaryDirectory(dir=B) as td:
+   m,files=unpack(bundle(req['id']),password,Path(td),False)
+   mapping_check(req.get('mapping'),m);key_conflicts(m,files)
+  R.mkdir(mode=0o700,exist_ok=True)
+  atomic(R/'pending.json',dict(id=req['id'],password=password,mapping=req['mapping'],ack=True))
+  system('start','--no-block','ovl-full-restore.service')
+  return dict(queued=True)
+ raise ValueError('عملیات نامعتبر')
+def main():
+ B.mkdir(mode=0o700,exist_ok=True);R.mkdir(mode=0o700,exist_ok=True)
+ if len(sys.argv)>1 and sys.argv[1]=='worker':
+  restore_worker();return
+ if len(sys.argv)>1 and sys.argv[1].startswith('--cli-'):
+  action=sys.argv[1];password=getpass.getpass('Backup passphrase: ')
+  if action=='--cli-export' and len(sys.argv)==3:
+   if password!=getpass.getpass('Repeat passphrase: '):raise ValueError('گذرواژه یکسان نیست')
+   dest=Path(sys.argv[2])
+   if dest.exists():raise ValueError('فایل مقصد از قبل وجود دارد')
+   with tempfile.TemporaryDirectory(dir=B) as td:
+    p=Path(td)/'export';export(p,password)
+    with dest.open('xb') as f,p.open('rb') as src:os.chmod(dest,0o600);shutil.copyfileobj(src,f,1048576)
+   print('Encrypted backup created');return
+  if action in ('--cli-inspect','--cli-restore','--cli-recover') and len(sys.argv)==3:
+   src=Path(sys.argv[2]);info=inspect(src,password)
+   print(json.dumps(info,ensure_ascii=False,indent=2))
+   if action=='--cli-inspect':return
+   mapping={}
+   for ip in info['addresses']:
+    if ip not in ips():mapping[ip]=input('Map '+ip+' to IPv4 or keep: ').strip()
+   print('This stops OVL services and replaces the panel and database.')
+   confirmation=('RECOVER ' if action=='--cli-recover' else '')+socket.gethostname()
+   if input('Type '+confirmation+': ').strip()!=confirmation:raise ValueError('تأیید لازم است')
+   with (B/'lock').open('a') as lock:
+    fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    i=store_bundle(src,'cli')
+    if action!='--cli-recover':
+     with tempfile.TemporaryDirectory(dir=B) as td:
+      m,f=unpack(bundle(i),password,Path(td),False);key_conflicts(m,f)
+    atomic(R/'pending.json',dict(id=i,password=password,mapping=mapping,ack=True,force_keys=action=='--cli-recover'))
+    system('start','--no-block','ovl-full-restore.service')
+   print('Restore queued; check state.json');return
+  raise ValueError('فرمان نامعتبر')
+ line=sys.stdin.buffer.readline(4097)
+ if len(line)>4096:raise ValueError('درخواست نامعتبر')
+ req=json.loads(line)
+ if req.get('action')=='download':
+  api(req,sys.stdin.buffer);return
+ with (B/'lock').open('a') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  d=api(req,sys.stdin.buffer)
+  print(json.dumps(dict(ok=True,**d),ensure_ascii=False))
+if __name__=='__main__':
+ try:main()
+ except Exception as e:
+  msg=str(e) if isinstance(e,ValueError) and any('\u0600'<=c<='\u06ff' for c in str(e)) else 'عملیات ناموفق؛ سازگاری، دسترسی یا فضای دیسک را بررسی کنید'
+  if len(sys.argv)>1 and sys.argv[1]=='worker':
+   try:atomic(B/'state.json',dict(state='failed',at=int(time.time())))
+   except Exception:pass
+  else:
+   try:audit('operation',False,msg)
+   except Exception:pass
+   print(json.dumps(dict(ok=False,error=msg),ensure_ascii=False))
+  sys.exit(1)
