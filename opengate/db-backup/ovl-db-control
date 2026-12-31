@@ -120,7 +120,7 @@ def create():
   validate(zpath)
   i=digest(zpath);dest=B/(i+'.sql.gz')
   os.replace(zpath,dest);os.chmod(dest,0o600)
-  atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),verified=True,bytes=dest.stat().st_size))
+  atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),verified=True,consistency='locked',bytes=dest.stat().st_size))
   return i
 def normalize(raw,packed):
  s=secrets.token_hex(8);db='ovlrestore_'+s;u='ovlr_'+s;pw=secrets.token_hex(24)
