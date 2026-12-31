@@ -32,7 +32,7 @@ The installer supports Ubuntu Server 22.04/24.04 and is intended for a **fresh V
 
 ~~~bash
 curl --fail --location --retry 3 --output /tmp/5vpl.sh https://raw.githubusercontent.com/alirajaee9729-sudo/StarGate/installer/v2-five-protocols/installer/5vpl.sh &&
-printf '%s\n' 'd30883266f1a44656ff41fb933e7acee559ad130dcdf9b3b08e0e132a6ca7186  /tmp/5vpl.sh' | sha256sum --check - &&
+printf '%s\n' 'f86a02efc229bff54c2ecf32eda694dec0b679b6c494ec16334902ec2d404ef2  /tmp/5vpl.sh' | sha256sum --check - &&
 sudo install -o root -g root -m 0700 /tmp/5vpl.sh /root/5vpl.sh &&
 sudo bash /root/5vpl.sh --plan
 ~~~
