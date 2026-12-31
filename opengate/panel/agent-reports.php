@@ -4,6 +4,8 @@ $users->justUser();
 if (!$users->isMainAdmin()) { Redirect::to('denied.php'); exit; }
 
 $agents=$users->getAgents();
+$admin=$users->data();
+array_unshift($agents,(object)['id'=>$admin->id,'username'=>$admin->username,'name'=>'مدیر اصلی']);
 $agentId=isset($_GET['agent']) && ctype_digit((string)$_GET['agent']) ? (int)$_GET['agent'] : 0;
 $from=isset($_GET['from']) && preg_match('/^\d{4}-\d{2}-\d{2}$/',$_GET['from']) ? strtotime($_GET['from'].' 00:00:00') : strtotime(date('Y-m-01 00:00:00'));
 $to=isset($_GET['to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/',$_GET['to']) ? strtotime($_GET['to'].' 23:59:59') : time();
