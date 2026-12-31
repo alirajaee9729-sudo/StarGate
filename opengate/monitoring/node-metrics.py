@@ -44,8 +44,11 @@ def main():
         ocstate = json.loads(oc).get('Status','').lower() if oc else ''
     except (ValueError, AttributeError):
         ocstate = ''
-    units = command(['systemctl','list-units','--all','--type=service','--plain','--no-legend','openvpn@*.service'])
-    ov = 'unknown' if units is None else ('active' if any(' loaded active ' in x for x in units.splitlines()) else 'inactive')
+    units = command(['systemctl','list-units','--all','--type=service','--plain','--no-legend',
+                     'openvpn@*.service','openvpn-server@*.service'])
+    ov = 'unknown' if units is None else ('active' if any(
+        len(x.split()) >= 3 and x.split()[1:3] == ['loaded','active']
+        for x in units.splitlines()) else 'inactive')
     xl = unit('xl2tpd.service')
     def ipstate(version, prerequisite=True):
         if ipsec is None: return 'unknown'
