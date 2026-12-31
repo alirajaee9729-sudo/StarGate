@@ -1343,7 +1343,7 @@ def ovpn():
     if time.time()-path.stat().st_mtime>95 or rows[-1]!='END':raise ValueError()
     sep='\t' if '\t' in rows[0] else ','
     if not any(x.startswith('HEADER'+sep+'CLIENT_LIST') for x in rows):raise ValueError()
-    return [[f[9] if f[9] not in ('','UNDEF') else f[1],f[3],int(f[8]),int(f[5])+int(f[6])] for f in (x.split(sep) for x in rows) if f[0]=='CLIENT_LIST']
+    return [[f[9] if f[9] not in ('','UNDEF') else f[1],f[3],int(f[8]),int(f[5])+int(f[6])] for f in (x.split(sep) for x in rows) if f[0]=='CLIENT_LIST' and not (f[1].upper() in ('','UNDEF') and f[9].upper() in ('','UNDEF') and not f[3] and not f[4])]
 def wg():
     devs=run('wg','show','interfaces').split()
     if not devs:return False
