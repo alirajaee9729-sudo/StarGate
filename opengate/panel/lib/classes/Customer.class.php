@@ -378,7 +378,7 @@ class customer {
 
     public function edit_customer($data, $id, $auditEnabledOverride = true) {
         $data['date_edit'] = time();
-        $auditEnabled = $auditEnabledOverride && !empty($GLOBALS['users']) && $GLOBALS['users']->isAgent() && !empty($GLOBALS['userData']);
+        $auditEnabled = $auditEnabledOverride && !empty($GLOBALS['users']) && ($GLOBALS['users']->isAgent() || $GLOBALS['users']->isMainAdmin()) && !empty($GLOBALS['userData']);
         $before = null;
         if ($auditEnabled) {
             $row = $this->_db->query("SELECT * FROM users WHERE id = ?", [(int)$id])->first();
@@ -2002,7 +2002,7 @@ class customer {
                 $newBase = $totalUsage;
                 $data['base_limit'] = $newBase;
                 if($this->edit_customer($data, $cust_id, false)){
-                    if (!empty($GLOBALS['users']) && $GLOBALS['users']->isAgent() && !empty($GLOBALS['userData'])) {
+                    if (!empty($GLOBALS['users']) && ($GLOBALS['users']->isAgent() || $GLOBALS['users']->isMainAdmin()) && !empty($GLOBALS['userData'])) {
                         $quota = (float)$custData->limit;
                         AgentAudit::log('reset_traffic', $cust_id, $custData->profile_name ?? null, null, [
                             'reset'=>[
