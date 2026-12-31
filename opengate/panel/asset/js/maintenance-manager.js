@@ -44,10 +44,6 @@ form.addEventListener('submit',async e=>{
  msg.textContent='در حال ذخیره…';
  try{const d=await call('save',config);render(d);await refresh();msg.textContent='تنظیمات سرویس ذخیره شد.';}catch(e){msg.textContent=e.message;}
 });
-document.getElementById('maintenanceDry').addEventListener('click',async()=>{
- msg.textContent='در حال بررسی بدون حذف…';
- try{const d=await call('dry-run');msg.textContent=d.output;}catch(e){msg.textContent=e.message;}
-});
 document.getElementById('maintenanceRefresh').addEventListener('click',refresh);
 refresh();
 })();
