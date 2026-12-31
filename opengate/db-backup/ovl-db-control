@@ -100,7 +100,8 @@ def consistent_dump(raw):
    holder.stdin.write(q.encode());holder.stdin.flush()
    if not select.select([holder.stdout],[],[],12)[0] or holder.stdout.readline().strip()!=b'OVL_LOCK_READY':
     raise ValueError('قفل کوتاه جدول‌های غیرتراکنشی برقرار نشد')
-  consistent_dump(raw)
+  with raw.open('wb') as f:
+   subprocess.run(['mariadb-dump','--no-defaults','--protocol=socket','--single-transaction','--quick','--skip-lock-tables','--skip-triggers','--skip-routines','--skip-events','--hex-blob','--default-character-set=utf8mb4','opengate'],stdout=f,stderr=subprocess.PIPE,check=True,timeout=180)
  finally:
   if holder:
    holder.kill();holder.wait()
@@ -108,8 +109,7 @@ def create():
  supported()
  with tempfile.TemporaryDirectory(dir=B) as td:
   raw=Path(td)/'dump.sql';zpath=Path(td)/'dump.gz'
-  with raw.open('wb') as f:
-   subprocess.run(['mariadb-dump','--no-defaults','--protocol=socket','--single-transaction','--quick','--skip-lock-tables','--skip-triggers','--skip-routines','--skip-events','--hex-blob','--default-character-set=utf8mb4','opengate'],stdout=f,stderr=subprocess.PIPE,check=True,timeout=180)
+  consistent_dump(raw)
   if raw.stat().st_size>MAX:raise ValueError('حجم بیش از حد')
   mac=hmac.new(K.read_bytes(),digestmod=hashlib.sha256)
   with raw.open('rb') as f:
