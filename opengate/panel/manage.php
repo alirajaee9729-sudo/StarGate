@@ -4,6 +4,18 @@ $users->justUser();
 
 $id_filter = null;
 
+$term = isset($_GET['q']) && is_string($_GET['q']) ? trim(substr($_GET['q'],0,128)) : '';
+if ($term !== '') {
+    $dbSearch = new DB;
+    $owner = $users->isAgent() ? ' AND user_id = ' . (int)$userData->id : '';
+    $pattern = '%' . strtr($term, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+    $dbSearch->query("SELECT * FROM users WHERE trash='no'{$owner} AND
+       (profile_name LIKE ? ESCAPE '!' OR customer_name LIKE ? ESCAPE '!' OR mobile LIKE ? ESCAPE '!')
+       ORDER BY id DESC", [$pattern,$pattern,$pattern]);
+    $allCustomer = $dbSearch->results();
+    $getCustomerByExpirationTime = [];
+    $getCustomerExpired = [];
+} else {
 $getCustomerByExpirationTime    = $customer->getCustomerByExpirationTime();
 $getCustomerExpired             = $customer->getCustomerExpired();
 
@@ -31,6 +43,8 @@ if($id_filter) {
     $allCustomer = $customer->getAllCustomer();
 
 
+}
+$smarty->assign('searchTerm', $term);
 $packageRows = array_merge($getCustomerByExpirationTime ?: [], $getCustomerExpired ?: [], $allCustomer ?: []);
 $packageIds = [];
 foreach ($packageRows as $row) $packageIds[(int)$row->id] = true;
