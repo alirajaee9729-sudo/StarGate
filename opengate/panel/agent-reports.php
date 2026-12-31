@@ -80,14 +80,29 @@ foreach($logs as $x){
     if ($x->action_type==='create_user') {
         $x->report_changes[]=['label'=>'حجم اولیه','before'=>null,'after'=>isset($x->details_data['limit_gb'])?$gb($x->details_data['limit_gb']):'ثبت نشده'];
     }
-    foreach (($x->details_data['changes'] ?? []) as $key=>$c) {
+    $recordChanges=$x->details_data['changes'] ?? [];
+    if ($x->action_type==='change_status') {
+        foreach (['status','date_end','clearing'] as $field)
+            if (isset($x->details_data[$field]) && is_array($x->details_data[$field]))
+                $recordChanges[$field]=$x->details_data[$field];
+    }
+    foreach ($recordChanges as $key=>$c) {
         if (!is_array($c)) continue;
-        $label=$c['label'] ?? $key;
+        $label=$c['label'] ?? (['date_end'=>'تاریخ پایان','status'=>'وضعیت','clearing'=>'تسویه'][$key] ?? $key);
         if (preg_match('/password|passwd|secret|رمز|پسورد/iu',(string)$key.' '.$label)) {
             $x->report_changes[]=['label'=>'رمز عبور','before'=>null,'after'=>'تغییر کرد'];continue;
         }
         $old=$fmt($c['before'] ?? null);$new=$fmt($c['after'] ?? null);
         if ($key==='limit') {$old=$gb($c['before'] ?? 0);$new=$gb($c['after'] ?? 0);}
+        if ($key==='date_end') {
+            $before=$c['before'] ?? null;$after=$c['after'] ?? null;
+            if (is_numeric($before) && is_numeric($after) && (int)$before>0 && (int)$after>0) {
+                $days=((int)$after-(int)$before)/86400;
+                $x->report_changes[]=['label'=>'تغییر مدت بسته','before'=>null,'after'=>
+                    ($days>0?'افزایش ':'کاهش ').rtrim(rtrim(number_format(abs($days),2,'.',''),'0'),'.').' روز'];
+                if ($days==0) $x->report_changes[count($x->report_changes)-1]['after']='بدون تغییر مدت';
+            }
+        }
         if ($key==='date_end' || $key==='date_start') {
             $old=!empty($c['before'])?jDateTime::date('Y/m/d',(int)$c['before']):'ثبت نشده';
             $new=!empty($c['after'])?jDateTime::date('Y/m/d',(int)$c['after']):'ثبت نشده';
