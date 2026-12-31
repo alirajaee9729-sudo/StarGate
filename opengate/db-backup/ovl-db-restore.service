@@ -1,0 +1,7 @@
+[Unit]
+Description=OpenGate confirmed database restore with automatic rollback
+After=mariadb.service redis-server.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/ovl-db-restore
+TimeoutStartSec=1200
