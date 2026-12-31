@@ -1,0 +1,7 @@
+[Unit]
+Description=Confirmed OpenGate portable migration restore
+After=mariadb.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/ovl-full-backup worker
+TimeoutStartSec=2400
