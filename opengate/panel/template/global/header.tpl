@@ -6,14 +6,17 @@
     <link rel="apple-touch-icon" href="brand-image.php?slot=180">
     <meta property="og:title" content="{$brand.title|escape:'html'}">
     <meta property="og:type" content="website">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
     <meta property="og:url" content="{$brand.url|escape:'html'}">
     <meta property="og:description" content="{$brand.description|escape:'html'}">
-    <meta property="og:image" content="{$brand.url|escape:'html'}/brand-image.php?slot=share">
+    <meta property="og:image" content="{$brand.url|escape:'html'}/asset/img/brand-share.png?v={$brand.share_version}">
     <meta name="description" content="{$brand.description|escape:'html'}">
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="{$brand.title|escape:'html'}">
     <meta name="twitter:description" content="{$brand.description|escape:'html'}">
-    <meta name="twitter:image" content="{$brand.url|escape:'html'}/brand-image.php?slot=share">
+    <meta name="twitter:image" content="{$brand.url|escape:'html'}/asset/img/brand-share.png?v={$brand.share_version}">
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="robots" content="noindex, nofollow">
