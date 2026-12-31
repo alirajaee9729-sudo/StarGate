@@ -232,8 +232,11 @@
                     <section class="ovlp" data-panel="security">در حال دریافت اطلاعات…</section>
                 </div>
                 <div class="tab-pane fade" id="database" role="tabpanel" aria-labelledby="database-tab">
+                    <div class="db-center-grid">
                     <section class="ovlp" data-panel="database">در حال دریافت اطلاعات…</section>
                     {include file="db-backup-section.tpl"}
+                    {include file="full-backup-section.tpl"}
+                    </div>
                 </div>
                 <div class="tab-pane fade" id="monitoring" role="tabpanel" aria-labelledby="monitoring-tab">
                     <section class="ovlp" data-panel="monitoring">در حال دریافت اطلاعات…</section>
@@ -364,6 +367,8 @@ document.addEventListener('DOMContentLoaded',function(){
 <script src="asset/js/maintenance-manager.js?v=2" defer></script>
 <link rel="stylesheet" href="asset/css/db-backup.css?v=1">
 <script src="asset/js/db-backup.js?v=2" defer></script>
+<link rel="stylesheet" href="asset/css/full-backup.css?v=2">
+<script src="asset/js/full-backup.js?v=1" defer></script>
 <link rel="stylesheet" href="asset/css/node-monitor.css?v=1">
 <script src="asset/js/node-monitor.js?v=1" defer></script>
 {include file="global/footer.tpl"}
