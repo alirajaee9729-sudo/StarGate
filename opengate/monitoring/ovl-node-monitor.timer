@@ -1,0 +1,8 @@
+[Unit]
+Description=Refresh OVL node metrics
+[Timer]
+OnBootSec=20
+OnUnitInactiveSec=30
+AccuracySec=1
+[Install]
+WantedBy=timers.target
