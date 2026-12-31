@@ -61,6 +61,10 @@ try {
  $q=$db->prepare('INSERT INTO ovl_brand_identity(id,settings) VALUES (1,?) ON DUPLICATE KEY UPDATE settings=VALUES(settings)');
  $q->execute([json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)]);
  $db->commit();
+ $q=$db->prepare('SELECT png FROM ovl_brand_images WHERE slot=?');$q->execute(['share']);
+ $share=$q->fetchColumn();
+ if (!$share || file_put_contents(dirname(__DIR__).'/asset/img/brand-share.png',$share,LOCK_EX)===false)
+    throw new Exception('Public share image write failed');
  $_SESSION['brand_result']='تنظیمات ذخیره شد';
 } catch(Throwable $e) {
  if (isset($db) && $db->inTransaction()) $db->rollBack();
