@@ -1,0 +1,224 @@
+#!/usr/bin/python3
+import fcntl,gzip,hashlib,hmac,json,os,re,subprocess,sys,tempfile,time,secrets
+from pathlib import Path
+B=Path('/var/backups/ovl-db')
+K=B/'signing.key'
+MAX=512*1024*1024
+SQL=['mariadb','--no-defaults','--protocol=socket','--batch','--raw','--skip-column-names']
+def sql(q):
+ return subprocess.run(SQL+['-e',q],capture_output=True,text=True,check=True,timeout=30).stdout.strip()
+def atomic(p,d):
+ fd,n=tempfile.mkstemp(dir=B)
+ with os.fdopen(fd,'w') as f:json.dump(d,f)
+ os.replace(n,p)
+def ident(x):
+ if not isinstance(x,str) or not re.fullmatch('[0-9a-f]{64}',x):raise ValueError('شناسه نامعتبر')
+ return x
+def digest(p):
+ h=hashlib.sha256()
+ with p.open('rb') as f:
+  for b in iter(lambda:f.read(1048576),b''):h.update(b)
+ return h.hexdigest()
+def file(i):
+ p=B/(ident(i)+'.sql.gz')
+ if not p.is_file() or p.is_symlink() or digest(p)!=i:raise ValueError('فایل معتبر نیست')
+ return p
+def supported():
+ q="SELECT (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='opengate')+(SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='opengate')+(SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='opengate')+(SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='opengate')"
+ if sql(q)!='0':raise ValueError('ساختار پشتیبانی نمی‌شود')
+def schema(db):
+ if not re.fullmatch('[a-z0-9_]+',db):raise ValueError('نام نامعتبر')
+ qs=[
+ "SELECT TABLE_NAME,TABLE_TYPE,COALESCE(ENGINE,'') FROM information_schema.TABLES WHERE TABLE_SCHEMA='"+db+"' ORDER BY TABLE_NAME",
+ "SELECT TABLE_NAME,ORDINAL_POSITION,COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COALESCE(COLUMN_DEFAULT,'<NULL>'),EXTRA,COALESCE(COLLATION_NAME,'') FROM information_schema.COLUMNS WHERE TABLE_SCHEMA='"+db+"' ORDER BY TABLE_NAME,ORDINAL_POSITION",
+ "SELECT TABLE_NAME,INDEX_NAME,NON_UNIQUE,SEQ_IN_INDEX,COALESCE(COLUMN_NAME,''),COALESCE(SUB_PART,0) FROM information_schema.STATISTICS WHERE TABLE_SCHEMA='"+db+"' ORDER BY TABLE_NAME,INDEX_NAME,SEQ_IN_INDEX",
+ "SELECT TABLE_NAME,CONSTRAINT_NAME,COLUMN_NAME,REFERENCED_TABLE_NAME,REFERENCED_COLUMN_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='"+db+"' AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION"]
+ return hashlib.sha256('\n'.join(sql(q) for q in qs).encode()).hexdigest()
+def check_data(db):
+ if not re.fullmatch('[a-z0-9_]+',db):raise ValueError('نام نامعتبر')
+ rows=sql("SELECT JSON_OBJECT('t',TABLE_NAME,'n',CONSTRAINT_NAME,'c',COLUMN_NAME,'rt',REFERENCED_TABLE_NAME,'rc',REFERENCED_COLUMN_NAME,'rs',REFERENCED_TABLE_SCHEMA) FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA='"+db+"' AND REFERENCED_TABLE_NAME IS NOT NULL ORDER BY TABLE_NAME,CONSTRAINT_NAME,ORDINAL_POSITION")
+ groups={}
+ for line in rows.splitlines():
+  x=json.loads(line)
+  if x['rs']!=db:raise ValueError('ارجاع خارج از دیتابیس مجاز نیست')
+  groups.setdefault((x['t'],x['n']),[]).append(x)
+ def quote(x):return '\x60'+x.replace('\x60','\x60\x60')+'\x60'
+ for (table,_),cols in groups.items():
+  join=' AND '.join('c.'+quote(x['c'])+'=p.'+quote(x['rc']) for x in cols)
+  nonnull=' AND '.join('c.'+quote(x['c'])+' IS NOT NULL' for x in cols)
+  q="SELECT EXISTS(SELECT 1 FROM "+quote(db)+'.'+quote(table)+' c LEFT JOIN '+quote(db)+'.'+quote(cols[0]['rt'])+' p ON '+join+' WHERE '+nonnull+' AND p.'+quote(cols[0]['rc'])+' IS NULL LIMIT 1)'
+  if sql(q)!='0':raise ValueError('رکورد دارای ارجاع نامعتبر در پشتیبان')
+def unpack(p,raw):
+ mac=hmac.new(K.read_bytes(),digestmod=hashlib.sha256);n=0
+ try:
+  with gzip.open(p,'rb') as z,raw.open('wb') as f:
+   m=re.fullmatch(rb'-- OVLDB1 ([0-9a-f]{64})\n',z.readline(100))
+   if not m:raise ValueError('فرمت پشتیبان پنل لازم است')
+   for b in iter(lambda:z.read(1048576),b''):
+    n+=len(b)
+    if n>MAX:raise ValueError('فایل بیش از حد بزرگ است')
+    mac.update(b);f.write(b)
+  if not n or not hmac.compare_digest(mac.hexdigest().encode(),m[1]):raise ValueError('امضای پشتیبان معتبر نیست')
+ except (OSError,EOFError):raise ValueError('فایل فشرده خراب است')
+def audit(action,ok,message):
+ with (B/'audit.jsonl').open('a') as f:
+  f.write(json.dumps(dict(at=int(time.time()),action=action,ok=ok,message=message),ensure_ascii=False)+'\n')
+ os.chmod(B/'audit.jsonl',0o600)
+def loadsql(raw,db,user=None,pw=None):
+ args=SQL+['--binary-mode','--local-infile=0','--skip-reconnect','--database='+db]
+ env=os.environ.copy()
+ if user:args+=['--user='+user];env['MYSQL_PWD']=pw
+ with raw.open('rb') as f:
+  try:subprocess.run(args,stdin=f,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,env=env,check=True,timeout=180)
+  except subprocess.CalledProcessError as e:
+   m=re.search(rb'ERROR\s+(\d+)',e.stderr or b'')
+   raise ValueError('خطای ورود SQL'+('، کد '+m[1].decode() if m else '')) from None
+def validate(p):
+ supported()
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  raw=Path(td)/'dump.sql';unpack(p,raw)
+  s=secrets.token_hex(8);db='ovlrestore_'+s;u='ovlr_'+s;pw=secrets.token_hex(24)
+  try:
+   sql("CREATE DATABASE "+db+" CHARACTER SET utf8mb4")
+   sql("CREATE USER '"+u+"'@'localhost' IDENTIFIED BY '"+pw+"'")
+   sql("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES, LOCK TABLES ON "+db+".* TO '"+u+"'@'localhost'")
+   loadsql(raw,db,u,pw)
+   if schema(db)!=schema('opengate'):raise ValueError('ساختار پشتیبان با دیتابیس فعلی یکسان نیست')
+   check_data(db)
+  finally:
+   sql("DROP DATABASE IF EXISTS "+db)
+   sql("DROP USER IF EXISTS '"+u+"'@'localhost'")
+def consistent_dump(raw):
+ import select
+ names=sql("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='opengate' AND ENGINE NOT IN ('InnoDB') AND TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME").splitlines()
+ if any(not re.fullmatch('[A-Za-z0-9_$]+',n) for n in names):raise ValueError('نام جدول نامعتبر')
+ holder=None
+ try:
+  if names:
+   holder=subprocess.Popen(SQL+['--unbuffered'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+   q='SET SESSION lock_wait_timeout=5; LOCK TABLES '+','.join('\x60opengate\x60.\x60'+n+'\x60 READ' for n in names)+"; SELECT 'OVL_LOCK_READY';\n"
+   holder.stdin.write(q.encode());holder.stdin.flush()
+   if not select.select([holder.stdout],[],[],12)[0] or holder.stdout.readline().strip()!=b'OVL_LOCK_READY':
+    raise ValueError('قفل کوتاه جدول‌های غیرتراکنشی برقرار نشد')
+  consistent_dump(raw)
+ finally:
+  if holder:
+   holder.kill();holder.wait()
+def create():
+ supported()
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  raw=Path(td)/'dump.sql';zpath=Path(td)/'dump.gz'
+  with raw.open('wb') as f:
+   subprocess.run(['mariadb-dump','--no-defaults','--protocol=socket','--single-transaction','--quick','--skip-lock-tables','--skip-triggers','--skip-routines','--skip-events','--hex-blob','--default-character-set=utf8mb4','opengate'],stdout=f,stderr=subprocess.PIPE,check=True,timeout=180)
+  if raw.stat().st_size>MAX:raise ValueError('حجم بیش از حد')
+  mac=hmac.new(K.read_bytes(),digestmod=hashlib.sha256)
+  with raw.open('rb') as f:
+   for b in iter(lambda:f.read(1048576),b''):mac.update(b)
+  with gzip.open(zpath,'wb',compresslevel=3) as z,raw.open('rb') as f:
+   z.write(('-- OVLDB1 '+mac.hexdigest()+'\n').encode())
+   for b in iter(lambda:f.read(1048576),b''):z.write(b)
+  validate(zpath)
+  i=digest(zpath);dest=B/(i+'.sql.gz')
+  os.replace(zpath,dest);os.chmod(dest,0o600)
+  atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),verified=True,bytes=dest.stat().st_size))
+  return i
+def normalize(raw,packed):
+ s=secrets.token_hex(8);db='ovlrestore_'+s;u='ovlr_'+s;pw=secrets.token_hex(24)
+ try:
+  sql("CREATE DATABASE "+db+" CHARACTER SET utf8mb4")
+  sql("CREATE USER '"+u+"'@'localhost' IDENTIFIED BY '"+pw+"'")
+  sql("GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER, REFERENCES, LOCK TABLES ON "+db+".* TO '"+u+"'@'localhost'")
+  loadsql(raw,db,u,pw)
+  q="SELECT (SELECT COUNT(*) FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA='"+db+"')+(SELECT COUNT(*) FROM information_schema.ROUTINES WHERE ROUTINE_SCHEMA='"+db+"')+(SELECT COUNT(*) FROM information_schema.EVENTS WHERE EVENT_SCHEMA='"+db+"')+(SELECT COUNT(*) FROM information_schema.VIEWS WHERE TABLE_SCHEMA='"+db+"')"
+  if sql(q)!='0' or schema(db)!=schema('opengate'):raise ValueError('ساختار پشتیبان با دیتابیس فعلی یکسان نیست')
+  check_data(db)
+  clean=raw.parent/'normalized.sql'
+  with clean.open('wb') as f:
+   subprocess.run(['mariadb-dump','--no-defaults','--protocol=socket','--quick','--skip-lock-tables','--skip-triggers','--skip-routines','--skip-events','--hex-blob','--default-character-set=utf8mb4',db],stdout=f,stderr=subprocess.PIPE,check=True,timeout=180)
+  if clean.stat().st_size>MAX:raise ValueError('حجم بیش از حد')
+  mac=hmac.new(K.read_bytes(),digestmod=hashlib.sha256)
+  with clean.open('rb') as f:
+   for b in iter(lambda:f.read(1048576),b''):mac.update(b)
+  with gzip.open(packed,'wb',compresslevel=3) as z,clean.open('rb') as f:
+   z.write(('-- OVLDB1 '+mac.hexdigest()+'\n').encode())
+   for b in iter(lambda:f.read(1048576),b''):z.write(b)
+ finally:
+  sql("DROP DATABASE IF EXISTS "+db)
+  sql("DROP USER IF EXISTS '"+u+"'@'localhost'")
+def stage(stream):
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  td=Path(td);p=td/'incoming';raw=td/'input.sql';packed=td/'normalized.gz';n=0
+  with p.open('wb') as f:
+   for b in iter(lambda:stream.read(1048576),b''):
+    n+=len(b)
+    if n>128*1024*1024:raise ValueError('فایل بزرگ است')
+    f.write(b)
+  with p.open('rb') as f:magic=f.read(2)
+  if magic==b'\x1f\x8b':
+   try:
+    with gzip.open(p,'rb') as z:
+     first=z.readline(100)
+     if first.startswith(b'-- OVLDB1 '):
+      unpack(p,raw);packed=p
+     else:
+      with raw.open('wb') as f:
+       f.write(first);n=len(first)
+       for b in iter(lambda:z.read(1048576),b''):
+        n+=len(b)
+        if n>MAX:raise ValueError('حجم بیش از حد')
+        f.write(b)
+   except (OSError,EOFError):raise ValueError('فایل فشرده خراب است')
+  else:
+   if n==0:raise ValueError('فایل خالی است')
+   import shutil
+   shutil.copyfile(p,raw)
+  if packed!=p:normalize(raw,packed)
+  validate(packed);i=digest(packed);dest=B/(i+'.sql.gz')
+  if not dest.exists():
+   import shutil
+   shutil.copyfile(packed,dest);os.chmod(dest,0o600)
+  atomic(B/(i+'.json'),dict(id=i,created=int(time.time()),verified=True,bytes=dest.stat().st_size))
+  return i
+def status():
+ items=[]
+ for p in B.glob('*.json'):
+  if not re.fullmatch('[0-9a-f]{64}',p.stem):continue
+  try:
+   d=json.loads(p.read_text());file(p.stem);items.append(d)
+  except (OSError,ValueError):pass
+ return dict(live=sql('SELECT 1')=='1',tables=int(sql("SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA='opengate'")),
+             backups=sorted(items,key=lambda x:x['created'],reverse=True)[:30],
+             logs=[json.loads(x) for x in (B/'audit.jsonl').read_text().splitlines()[-50:]] if (B/'audit.jsonl').exists() else [],
+             restore=json.loads((B/'restore-state.json').read_text()) if (B/'restore-state.json').exists() else None)
+def main():
+ line=sys.stdin.buffer.readline(4097)
+ if len(line)>4096:raise ValueError('درخواست نامعتبر')
+ r=json.loads(line);a=r.get('action')
+ if a=='download':
+  with file(r['id']).open('rb') as f:
+   for b in iter(lambda:f.read(1048576),b''):sys.stdout.buffer.write(b)
+  return None
+ with (B/'lock').open('a') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  if a=='status':return status()
+  if a=='create':
+   i=create();audit('create',True,'پشتیبان کامل ساخته و در محیط جداگانه آزموده شد');return dict(id=i)
+  if a=='stage':
+   i=stage(sys.stdin.buffer);audit('stage',True,'فایل در دیتابیس جداگانه اعتبارسنجی شد');return dict(id=i)
+  if a=='restore':
+   if r.get('confirm')!='RESTORE OPENGATE':raise ValueError('تأیید لازم است')
+   i=ident(r['id']);validate(file(i))
+   atomic(B/'pending.json',dict(id=i))
+   atomic(B/'restore-state.json',dict(state='queued',at=int(time.time()),id=i))
+   subprocess.run(['systemctl','start','--no-block','ovl-db-restore.service'],check=True,timeout=10)
+   audit('restore',True,'درخواست بازیابی ثبت شد');return dict(queued=True)
+  raise ValueError('درخواست نامعتبر')
+if __name__=='__main__':
+ try:
+  result=main()
+  if result is not None:print(json.dumps(dict(ok=True,**result),ensure_ascii=False))
+ except Exception as e:
+  msg=str(e) if type(e) is ValueError and re.search('[\u0600-\u06ff]',str(e)) else 'عملیات انجام نشد؛ فایل، سرویس یا قفل عملیات را بررسی کنید'
+  try:audit('operation',False,msg)
+  except Exception:pass
+  print(json.dumps(dict(ok=False,error=msg),ensure_ascii=False));sys.exit(1)
