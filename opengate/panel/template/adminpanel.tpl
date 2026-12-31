@@ -1,0 +1,334 @@
+{include file="global/header.tpl"}
+
+<div class="settings-page container-fluid">
+    <header class="settings-hero">
+        <div class="settings-hero-copy">
+            <div class="settings-breadcrumb"><i class="bi bi-house-door"></i><span>مدیریت سامانه</span><i class="bi bi-chevron-left"></i><strong>تنظیمات</strong></div>
+            <div class="settings-heading-row"><span class="settings-heading-icon"><i class="bi bi-sliders2-vertical"></i></span><div><h1>تنظیمات سرور</h1><p>مرکز یکپارچه مدیریت زیرساخت، دسترسی‌ها و سلامت OpenGate</p></div></div>
+        </div>
+        <div class="settings-hero-meta"><span class="settings-live-dot"></span><span>پنل مدیریت</span><span class="settings-meta-divider"></span><span><i class="bi bi-shield-check"></i> دسترسی امن</span></div>
+    </header>
+
+    <div class="settings-overview" aria-label="خلاصه بخش‌های موجود">
+        
+        <div class="settings-overview-card"><span class="settings-overview-icon cyan"><i class="bi bi-server"></i></span><div><strong>تنظیمات سرور</strong><small>هویت، اتصال و مدیریت سرورها</small></div><span class="settings-overview-arrow"><i class="bi bi-arrow-up-left"></i></span></div>
+        <div class="settings-overview-card"><span class="settings-overview-icon violet"><i class="bi bi-diagram-3"></i></span><div><strong>RAS</strong><small>پارامترهای ارتباطی</small></div><span class="settings-overview-arrow"><i class="bi bi-arrow-up-left"></i></span></div>
+        <div class="settings-overview-card"><span class="settings-overview-icon amber"><i class="bi bi-shield-lock"></i></span><div><strong>کنترل‌شده</strong><small>تغییرات حساس با تأیید</small></div><span class="settings-overview-arrow"><i class="bi bi-check2-shield"></i></span></div>
+    </div>
+
+    <div class="settings-layout">
+        <button type="button" class="settings-mobile-toggle" id="settingsSidebarToggle" aria-controls="settingsSidebar" aria-expanded="false"><i class="bi bi-list"></i><span>فهرست تنظیمات</span><i class="bi bi-chevron-down"></i></button>
+        <div class="settings-sidebar-backdrop" id="settingsSidebarBackdrop"></div>
+        <aside class="settings-sidebar" id="settingsSidebar" aria-label="دسته‌بندی تنظیمات">
+            <div class="settings-sidebar-head"><span class="settings-sidebar-mark"><i class="bi bi-grid-1x2-fill"></i></span><div><strong>تنظیمات سرور</strong><small>SERVER SETTINGS</small></div><button type="button" class="settings-sidebar-close" id="settingsSidebarClose" aria-label="بستن منو"><i class="bi bi-x-lg"></i></button></div>
+            <div class="settings-nav-caption">زیرساخت</div>
+            <nav class="settings-nav nav flex-column" role="tablist" aria-label="تنظیمات زیرساخت">
+                <a class="settings-nav-link active" href="#serverlist" id="serverlist-tab" data-bs-toggle="tab" data-bs-target="#serverlist" role="tab" aria-controls="serverlist" aria-selected="true"><i class="bi bi-server"></i><span>تنظیمات سرور</span><i class="bi bi-chevron-left nav-chevron"></i></a>
+                <a class="settings-nav-link" href="#ras" id="ras-tab" data-bs-toggle="tab" data-bs-target="#ras" role="tab" aria-controls="ras" aria-selected="false"><i class="bi bi-diagram-3"></i><span>تنظیمات RAS</span><i class="bi bi-chevron-left nav-chevron"></i></a>
+                <a class="settings-nav-link" href="#protocols" id="protocols-tab" data-bs-toggle="tab" data-bs-target="#protocols" role="tab" aria-controls="protocols" aria-selected="false"><i class="bi bi-router"></i><span>پروتکل‌ها و شبکه</span></a>
+            </nav>
+            <div class="settings-nav-caption">مدیریت دسترسی</div>
+            <nav class="settings-nav nav flex-column" role="tablist" aria-label="مدیریت دسترسی">
+                <a class="settings-nav-link" href="#security" id="security-tab" data-bs-toggle="tab" data-bs-target="#security" role="tab" aria-controls="security" aria-selected="false"><i class="bi bi-shield-lock"></i><span>امنیت و نشست‌ها</span></a>
+                <a class="settings-nav-link" href="#audit" id="audit-tab" data-bs-toggle="tab" data-bs-target="#audit" role="tab" aria-controls="audit" aria-selected="false"><i class="bi bi-journal-text"></i><span>گزارش فعالیت</span></a>
+            </nav>
+            <div class="settings-nav-caption">سیستم</div>
+            <nav class="settings-nav nav flex-column" role="tablist" aria-label="تنظیمات سیستم">
+                <a class="settings-nav-link" href="#general" id="general-tab" data-bs-toggle="tab" data-bs-target="#general" role="tab" aria-controls="general" aria-selected="false"><i class="bi bi-sliders"></i><span>تنظیمات عمومی</span></a>
+                <a class="settings-nav-link" href="#database" id="database-tab" data-bs-toggle="tab" data-bs-target="#database" role="tab" aria-controls="database" aria-selected="false"><i class="bi bi-database"></i><span>دیتابیس و بکاپ</span></a>
+                <a class="settings-nav-link" href="#monitoring" id="monitoring-tab" data-bs-toggle="tab" data-bs-target="#monitoring" role="tab" aria-controls="monitoring" aria-selected="false"><i class="bi bi-activity"></i><span>مانیتورینگ</span></a>
+                <a class="settings-nav-link" href="#maintenance" id="maintenance-tab" data-bs-toggle="tab" data-bs-target="#maintenance" role="tab" aria-controls="maintenance" aria-selected="false"><i class="bi bi-tools"></i><span>نگهداری و آرشیو</span></a>
+                <a class="settings-nav-link" href="#notifications" id="notifications-tab" data-bs-toggle="tab" data-bs-target="#notifications" role="tab" aria-controls="notifications" aria-selected="false"><i class="bi bi-bell"></i><span>اعلان‌ها</span></a>
+                <a class="settings-nav-link" href="#brand" id="brand-tab" data-bs-toggle="tab" data-bs-target="#brand" role="tab"><i class="bi bi-palette"></i><span>هویت و لوگوی سایت</span><i class="bi bi-chevron-left nav-chevron"></i></a>
+            </nav>
+            <div class="settings-sidebar-foot"><i class="bi bi-info-circle"></i><span>گزارش وضعیت هر پنج دقیقه به‌روز می‌شود.</span></div>
+        </aside>
+
+        <main class="settings-main">
+            <div class="settings-main-top"><div><span class="settings-eyebrow">OPEN GATE CONTROL PANEL</span><h2>مدیریت و پیکربندی</h2></div><span class="settings-main-note"><i class="bi bi-lock"></i> تغییرات شبکه به صورت پیش‌نویس ذخیره می‌شوند</span></div>
+            <div class="tab-content" id="tab-setting-main">
+                <div class="tab-pane fade" id="tunnel" role="tabpanel" aria-labelledby="tunnel-tab" hidden>
+                    <div class="row pt-4">
+                        <div class="col">
+                            <div class="row pb-3">
+                                <div class="col-3">
+                                    <input type="text" class="form-control" placeholder="ip" aria-label="ip" id="ip" tabindex="1">
+                                </div>
+                                <div class="col-3">
+                                    <input type="text" class="form-control" placeholder="domain" aria-label="domain" id="domain" tabindex="2">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="name" aria-label="name" id="name" tabindex="3">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="port" aria-label="port" id="port" tabindex="4">
+                                </div>
+                                <div class="col-1">
+                                    <select class="form-select" id="typetun" tabindex="5">
+                                        <option value="" selected>type</option>
+                                        {foreach from=$tunnel_type_list item=value key=k}
+                                        <option value="{$k}">{$value}</option>
+                                        {/foreach}
+                                    </select>
+                                </div>
+                                <div class="col-2">
+                                    <select class="form-select" id="server" tabindex="6">
+                                      <option value="" selected> سرور</option>
+                                      {foreach from=$server_list item=value}
+                                      <option value="{$value->name}">{$value->name}</option>
+                                      {/foreach}
+                                    </select>
+                                </div>
+                                <div class="col-1">
+                                    <button class="btn btn-primary" id="addTunnel" tabindex="7">افزودن</button>
+                                </div>
+                            </div>
+        
+                            <table class="table table-striped">
+                                <thead>
+                                    <tr>
+                                      <th scope="col">#</th>
+                                      <th scope="col">ip</th>
+                                      <th scope="col">Domain</th>
+                                      <th scope="col">Nik Name</th>
+                                      <th scope="col">Port</th>
+                                      <th scope="col">Tune Type</th>
+                                      <th scope="col">Server</th>
+                                      <th scope="col"><i class="bi bi-pencil-square"></i></th>
+                                      <th scope="col"><i class="bi bi-trash"></i></th>
+                                    </tr>
+                                </thead>
+                                <tbody class="tbody_tunnel">
+                                {foreach $results as $res}
+                                    <tr id="{$res->id}">
+                                        <td class="tun_id" scope="row">{$res->id}</td>
+                                        <td class="tun_ip">{$res->ip|escape}</td>
+                                        <td class="tun_domain">{$res->domain|escape}</td>
+                                        <td class="tun_name">{$res->name|escape}</td>
+                                        <td class="tun_port">{$res->port}</td>
+                                        <td class="tun_typetun">{$res->typetun}</td>
+                                        <td class="tun_server">{$res->server}</td>
+                                        <td><a href="" data="{$res->id}" class="bi bi-pencil-square edit_btn"></a></td>
+                                        <td><a href="" data="{$res->id}" class="bi bi-trash delete_btn"></a></td>
+                                    </tr>
+                                {/foreach}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade show active" id="serverlist" role="tabpanel" aria-labelledby="serverlist-tab">
+                    <div class="row pt-4">
+                        <div class="col">
+                            <div class="row pb-3">
+                                <div class="col-2">
+                                    <input type="text" class="form-control" placeholder="server ip" aria-label="server_ip" id="server_ip" tabindex="1">
+                                </div>
+                                <div class="col-2">
+                                    <input type="text" class="form-control" placeholder="server domain" aria-label="server_domain" id="server_domain" tabindex="2">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="server name" aria-label="server_name" id="server_name" tabindex="3">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="SSH port" aria-label="ssh_port" id="ssh_port" tabindex="4">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="OVPN port" aria-label="ovpn_port" id="ovpn_port" tabindex="5">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="root user" aria-label="server_user" id="server_user" tabindex="6">
+                                </div>
+                                <div class="col-1">
+                                    <input type="password" class="form-control" placeholder="password" aria-label="server_pass" id="server_pass" autocomplete="new-password" tabindex="7">
+                                </div>
+                                <div class="col-1">
+                                    <input type="text" class="form-control" placeholder="location" aria-label="server_location" id="server_location" tabindex="8">
+                                </div>
+                                <div class="col-1">
+                                    <select class="form-select" id="ovpn_type" tabindex="10">
+                                        <option value="" selected>OVPN type</option>
+                                        {foreach from=$server_type_list item=value key=k}
+                                        <option value="{$k}">{$value}</option>
+                                        {/foreach}
+                                    </select>
+                                </div>
+                                
+                                <div class="col-1">
+                                    <button class="btn btn-primary" id="addServer" tabindex="11">افزودن</button>
+                                </div>
+
+
+                                <div class="server-table-toolbar"><div><h3>فهرست سرورها</h3><p>مشخصات و عملیات هر سرور</p></div><span class="server-count">{$server_list|@count} سرور</span></div>
+                                <div class="table-responsive server-table-wrap">
+                                <table class="table table-striped server-table">
+                                    <thead>
+                                        <tr>
+                                          <th scope="col">#</th>
+                                          <th scope="col">ip</th>
+                                          <th scope="col">Domain</th>
+                                          <th scope="col">Nik Name</th>
+                                          <th scope="col">Ssh Port</th>
+                                          <th scope="col">Ovpn Port</th>
+                                          <th scope="col">User</th>
+                                          <th scope="col">location</th>
+                                          <th scope="col">OVPN type</th>
+                                          <th scope="col">Rebuild</th>
+                                          <th scope="col"><i class="bi bi-pencil-square"></i></th>
+                                          <th scope="col"><i class="bi bi-trash"></i></th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="tbody_server">
+                                    {foreach $server_list as $res}
+                                        <tr id="{$res->id}" data-server-uuid="{$res->server_uuid|escape}">
+                                            <td class="server_id" data-label="#" scope="row">{$res->id}</td>
+                                            <td class="server_ip" data-label="IP">{$res->ip|escape}</td>
+                                            <td class="server_domain" data-label="دامنه">{$res->domain|escape}</td>
+                                            <td class="server_name" data-label="نام سرور">{$res->name|escape}</td>
+                                            <td class="server_port" data-label="SSH">{$res->port}</td>
+                                            <td class="server_ovpnport" data-label="OpenVPN">{$res->ovpn_port}</td>
+                                            <td class="server_user" data-label="کاربر">{$res->user|escape}</td>
+                                            <!-- <td class="server_pass" style="-webkit-text-security: square"></td> -->
+                                            <td class="server_loc" data-label="موقعیت">{$res->location|escape}</td>
+                                            <td class="server_type" data-label="نوع">{$res->type|escape}</td>
+                                            <td><a href="" data="{$res->name|escape}" class="bi bi-arrow-counterclockwise rebuild_btn_s"></a></td>
+                                            <td><a href="" data="{$res->id}" class="bi bi-pencil-square edit_btn_s"></a></td>
+                                            <td><a href="" data="{$res->id}" class="bi bi-trash delete_btn_s"></a></td>
+                                        </tr>
+                                    {/foreach}
+                                    </tbody>
+                                </table>
+                                </div>
+
+
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="ras" role="tabpanel" aria-labelledby="ras-tab">
+                    <div class="row pt-4">
+                        <div class="col-12">
+                            <div class="alert alert-info">تنظیمات ارتباط RAS برای هر سرور در این بخش مدیریت می‌شود. Secret هیچ‌وقت در جدول نمایش داده نمی‌شود؛ برای حفظ مقدار فعلی، فیلد Secret را خالی بگذارید.</div>
+                            <div class="table-responsive">
+                                <table class="table table-striped align-middle ras-table">
+                                    <thead><tr><th>#</th><th>نام سرور</th><th>IP سرور</th><th>API IP</th><th>وضعیت Secret</th><th>تنظیمات</th></tr></thead>
+                                    <tbody class="tbody_ras">
+                                    {foreach $server_list as $res}
+                                        <tr id="ras-{$res->id}" data-server-uuid="{$res->server_uuid|escape}">
+                                            <td class="ras_id" data-label="#">{$res->id}</td>
+                                            <td class="ras_name" data-label="نام سرور">{$res->name|escape}</td>
+                                            <td data-label="IP سرور">{$res->ip|escape}</td>
+                                            <td class="ras_api_ip" data-label="API IP">{$res->api_ip|default:'—'|escape}</td>
+                                            <td data-label="وضعیت Secret">{if $res->radius_secret|default:'' ne ''}<span class="badge bg-success">ثبت شده</span>{else}<span class="badge bg-secondary">ثبت نشده</span>{/if}</td>
+                                            <td data-label="تنظیمات"><button type="button" class="btn btn-sm btn-outline-primary ras-edit" data-id="{$res->id}" data-name="{$res->name|escape}"><i class="bi bi-pencil-square"></i> ویرایش RAS</button></td>
+                                        </tr>
+                                    {/foreach}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="admin" role="tabpanel" aria-labelledby="admin-tab">
+                    <section class="settings-placeholder-card">
+                        <span class="settings-placeholder-icon"><i class="bi bi-people"></i></span>
+                        <div class="settings-placeholder-copy">
+                            <span class="settings-eyebrow">مدیریت دسترسی</span>
+                            <h3>مدیران و کاربران پنل</h3>
+                            <p>مدیریت حساب مدیران، گروه‌های دسترسی و فعالیت کاربران در مرحله بعدی توسعه به این بخش اضافه می‌شود.</p>
+                            <span class="settings-status-pill"><i class="bi bi-hourglass-split"></i> در حال طراحی</span>
+                        </div>
+                    </section>
+                </div>
+
+                <div class="tab-pane fade" id="general" role="tabpanel" aria-labelledby="general-tab">
+                    <section class="ovlp" data-panel="general">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="protocols" role="tabpanel" aria-labelledby="protocols-tab">
+                    <section class="ovlp" data-panel="protocols">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="security" role="tabpanel" aria-labelledby="security-tab">
+                    <section class="ovlp" data-panel="security">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="database" role="tabpanel" aria-labelledby="database-tab">
+                    <section class="ovlp" data-panel="database">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="monitoring" role="tabpanel" aria-labelledby="monitoring-tab">
+                    <section class="ovlp" data-panel="monitoring">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="maintenance" role="tabpanel" aria-labelledby="maintenance-tab">
+                    <section class="ovlp" data-panel="maintenance">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="brand" role="tabpanel">
+                  <h3>هویت و لوگوی سایت</h3>
+                  {if isset($smarty.session.brand_result)}<p role="status">{$smarty.session.brand_result|escape:'html'}</p>{/if}
+                  <form action="ajax/brand-save.php" method="post" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf" value="{$brand_csrf}">
+                    <div class="row g-3">
+                    {foreach from=['name'=>'نام پنل','subtitle'=>'زیرعنوان','title'=>'عنوان اشتراک‌گذاری','description'=>'توضیحات اشتراک‌گذاری','url'=>'دامنه HTTPS'] key=k item=label}
+                      <div class="col-12"><label class="form-label">{$label}</label>
+                      <input class="form-control" name="{$k}" value="{$brand[$k]|escape:'html'}" required></div>
+                    {/foreach}
+                    <div class="col-12"><label>لوگوی اصلی PNG</label><img src="brand-image.php?slot=logo" style="width:100px;height:100px;object-fit:contain;display:block"><input class="form-control" type="file" name="logo" accept="image/png"></div>
+                    <div class="col-12"><label>اندازه‌ها به پیکسل، جداشده با ویرگول</label><input id="brandSizes" class="form-control" name="sizes" value="{foreach $brand.sizes as $n}{$n},{/foreach}"></div>
+                    <div class="col-12" id="brandSlots"></div>
+                    <div class="col-12"><label>تصویر اشتراک‌گذاری PNG، اختیاری</label><input class="form-control" type="file" name="share" accept="image/png"></div>
+                    <div class="col-12"><button class="btn btn-primary" type="submit">ذخیره هویت پنل</button></div>
+                    </div>
+                  </form>
+                  {literal}<script>
+                  (function(){
+                    const input=document.getElementById('brandSizes'),root=document.getElementById('brandSlots');
+                    function draw(){
+                      const sizes=[...new Set(input.value.split(',').map(Number).filter(n=>Number.isInteger(n)&&n>=16&&n<=2048))];
+                      const old=new Map([...root.querySelectorAll('input')].map(e=>[e.name,e]));
+                      root.replaceChildren();
+                      for(const n of sizes){
+                        const label=document.createElement('label');label.textContent='PNG اختصاصی '+n+' × '+n;
+                        const f=old.get('custom['+n+']') || document.createElement('input');
+                        f.type='file';f.accept='image/png';f.name='custom['+n+']';f.className='form-control';
+                        root.append(label,f);
+                      }
+                    }
+                    input.addEventListener('change',draw);draw();
+                    const open=()=>{if(location.hash==='#brand')bootstrap.Tab.getOrCreateInstance(document.getElementById('brand-tab')).show()};
+                    window.addEventListener('load',open);window.addEventListener('hashchange',open);
+                  })();
+                  </script>{/literal}
+                </div>
+                <div class="tab-pane fade" id="notifications" role="tabpanel" aria-labelledby="notifications-tab">
+                    <section class="ovlp" data-panel="notifications">در حال دریافت اطلاعات…</section>
+                </div>
+                <div class="tab-pane fade" id="audit" role="tabpanel" aria-labelledby="audit-tab">
+                    <section class="ovlp" data-panel="audit">در حال دریافت اطلاعات…</section>
+                </div>
+            </div>
+
+        </main>
+    </div>
+</div>
+<div class="settings-page-version" aria-hidden="true">OpenGate · Settings Center</div>
+<link rel="stylesheet" href="asset/css/admin-settings.css?v=20261228-2">
+{include file="layout/modal.adminpanel.tpl"}
+{include file="layout/modal.serveradminpanel.tpl"}
+<script src="asset/js/adminpanel.js"></script>
+<script src="asset/js/serveradminpanel.js?v=20261228-2"></script>
+<script src="asset/js/adminpanel-settings.js?v=20261228-1"></script>
+<link rel="stylesheet" href="asset/css/ovl-panel.css">
+<script defer src="asset/js/ovl-panel.js?v=network11"></script>
+{literal}<script>
+(function(){
+ function activate(){
+ const id=location.hash.slice(1);
+ if(["serverlist","ras","protocols","security","audit","general","database","monitoring","maintenance","notifications"].includes(id)){
+ const tab=document.getElementById(id+'-tab');
+ if(tab)tab.click();
+ }}
+ window.addEventListener('hashchange',activate);
+ window.addEventListener('load',activate);
+})();
+</script>{/literal}
+{include file="global/footer.tpl"}
