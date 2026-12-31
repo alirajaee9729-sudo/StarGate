@@ -96,20 +96,7 @@
 </ul></li>
               {/if}
               {if $userData && $userData->group_id != 5}
-              <li class="nav-item dropdown"><a href="#" class="nav-link dropdown-toggle" id="dropdown03" data-bs-toggle="dropdown" aria-expanded="false">تنظیمات سرور</a>
-<ul class="dropdown-menu" style="max-height:60vh;overflow-y:auto" aria-labelledby="dropdown03">
-<li><a class="dropdown-item" href="adminpanel#serverlist">سرورها</a></li>
-<li><a class="dropdown-item" href="adminpanel#ras">تنظیمات RAS</a></li>
-<li><a class="dropdown-item" href="adminpanel#protocols">پروتکل‌ها و شبکه</a></li>
-<li><a class="dropdown-item" href="adminpanel#security">امنیت و نشست‌ها</a></li>
-<li><a class="dropdown-item" href="adminpanel#audit">گزارش فعالیت</a></li>
-<li><a class="dropdown-item" href="adminpanel#general">تنظیمات عمومی</a></li>
-<li><a class="dropdown-item" href="adminpanel#database">دیتابیس و بکاپ</a></li>
-<li><a class="dropdown-item" href="adminpanel#monitoring">مانیتورینگ</a></li>
-<li><a class="dropdown-item" href="adminpanel#maintenance">نگهداری و آرشیو</a></li>
-<li><a class="dropdown-item" href="adminpanel#notifications">اعلان‌ها</a></li>
-<li><a class="dropdown-item" href="adminpanel#brand">هویت و لوگوی سایت</a></li>
-</ul></li>
+              <li class="nav-item"><a class="nav-link" href="adminpanel">تنظیمات سرور</a></li>
               {/if}
               <li class="nav-item app-logout-item">
                 <a class="nav-link" href="logout"><i class="bi bi-box-arrow-right" aria-hidden="true"></i> خروج</a>
