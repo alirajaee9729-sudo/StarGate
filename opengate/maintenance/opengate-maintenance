@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+LOCK=/run/lock/opengate-maintenance.lock
+ARCHIVE_ROOT=/var/backups/opengate-maintenance
+DB=opengate
+STATE_DAYS=180
+USAGE_DAYS=365
+JOURNAL_DAYS=30
+ARCHIVE_DAYS=730
+[[ ! -f /etc/ovl/maintenance-retention.conf ]] || source /etc/ovl/maintenance-retention.conf
+for v in "$STATE_DAYS" "$USAGE_DAYS" "$JOURNAL_DAYS" "$ARCHIVE_DAYS"; do
+  [[ "$v" =~ ^[1-9][0-9]{0,3}$ ]] && (( v <= 3650 )) || { echo "Invalid retention" >&2; exit 2; }
+done
+MODE=${1:---dry-run}
+[[ "$MODE" == --dry-run || "$MODE" == --apply ]] || { echo 'Usage: opengate-maintenance [--dry-run|--apply]' >&2; exit 2; }
+exec 9>"$LOCK"
+flock -n 9 || { echo 'Another maintenance run is active; exiting.'; exit 0; }
+log(){ printf '[%s] %s\n' "$(date -Is)" "$*"; }
+fail(){ log "ERROR: $*"; exit 1; }
+
+# Refuse all cleanup/archive actions if any core dependency is unhealthy.
+critical=(mariadb.service redis-server.service go-auth-api.service go-status-api.service freeradius.service apache2.service)
+for unit in "${critical[@]}"; do
+  systemctl is-active --quiet "$unit" || fail "critical service is not active: $unit; nothing was cleaned"
+done
+mysqladmin ping --silent >/dev/null || fail 'MariaDB ping failed; nothing was cleaned'
+redis-cli PING 2>/dev/null | grep -qx PONG || fail 'Redis ping failed; nothing was cleaned'
+mysql -Nse 'SELECT 1' "$DB" >/dev/null || fail 'OpenGate database query failed; nothing was cleaned'
+
+# Confirm archive filesystem has enough free space before starting.
+free_kb=$(df -Pk "$ARCHIVE_ROOT" | awk 'NR==2{print $4}')
+(( free_kb > 1048576 )) || fail 'less than 1 GiB free on archive filesystem'
+
+cut_state="UNIX_TIMESTAMP(NOW() - INTERVAL ${STATE_DAYS} DAY)"
+cut_daily="UNIX_TIMESTAMP(NOW() - INTERVAL ${USAGE_DAYS} DAY)"
+state_count=$(mysql -Nse "SELECT COUNT(*) FROM ${DB}.state_connect WHERE date_disconnect < ${cut_state}")
+daily_count=$(mysql -Nse "SELECT COUNT(*) FROM ${DB}.daily_usage_customer WHERE date < ${cut_daily}")
+log "mode=$MODE; old state_connect rows=$state_count (${STATE_DAYS}d); old daily_usage_customer rows=$daily_count (${USAGE_DAYS}d)"
+
+if [[ "$MODE" == --dry-run ]]; then
+  journal_bytes=$(du -sb /var/log/journal 2>/dev/null | awk '{print $1+0}')
+  log "journal directory bytes=$journal_bytes; no changes made"
+  exit 0
+fi
+
+stamp=$(date +%Y%m%d-%H%M%S)
+out="$ARCHIVE_ROOT/$stamp"
+install -d -o root -g root -m 0700 "$out"
+trap 'rc=$?; if (( rc != 0 )); then log "FAILED (exit=$rc); source rows were not deleted unless archive completed and delete phase had begun; archive retained at $out"; fi' EXIT
+
+# Export database history to compressed, verifiable files BEFORE deleting source rows.
+if (( state_count > 0 )); then
+  log 'archiving old state_connect rows'
+  mysqldump --single-transaction --quick --skip-lock-tables --no-create-info --complete-insert "$DB" state_connect \
+    --where="date_disconnect < ${cut_state}" | gzip -1 > "$out/state_connect-older-${STATE_DAYS}d.sql.gz"
+  gzip -t "$out/state_connect-older-${STATE_DAYS}d.sql.gz"
+  [[ -s "$out/state_connect-older-${STATE_DAYS}d.sql.gz" ]] || fail 'state_connect archive is empty unexpectedly'
+fi
+if (( daily_count > 0 )); then
+  log 'archiving old daily_usage_customer rows'
+  mysqldump --single-transaction --quick --skip-lock-tables --no-create-info --complete-insert "$DB" daily_usage_customer \
+    --where="date < ${cut_daily}" | gzip -1 > "$out/daily_usage_customer-older-${USAGE_DAYS}d.sql.gz"
+  gzip -t "$out/daily_usage_customer-older-${USAGE_DAYS}d.sql.gz"
+  [[ -s "$out/daily_usage_customer-older-${USAGE_DAYS}d.sql.gz" ]] || fail 'daily usage archive is empty unexpectedly'
+fi
+
+# Archive journald records older than 30 days before vacuuming them.
+if command -v journalctl >/dev/null 2>&1; then
+  log "exporting journald records older than ${JOURNAL_DAYS} days"
+  journal_tmp="$out/journal-older-${JOURNAL_DAYS}d.export"
+  journal_rc=0
+  journalctl --quiet --since '1970-01-01' --until "${JOURNAL_DAYS} days ago" --output=export > "$journal_tmp" 2>/dev/null || journal_rc=$?
+  if (( journal_rc > 1 )); then fail 'journal export failed'; fi
+  if [[ -s "$journal_tmp" ]]; then
+    gzip -1 "$journal_tmp"
+    gzip -t "$journal_tmp.gz"
+  else
+    rm -f -- "$journal_tmp"
+    log 'no journal records older than 30 days; journal vacuum will still enforce retention'
+  fi
+fi
+
+# Record counts, checksums and manifest. Archive is considered complete only after gzip tests.
+{
+  printf 'created=%s\n' "$(date -Is)"
+  printf 'host=%s\n' "$(hostname -f 2>/dev/null || hostname)"
+  printf 'database=%s\n' "$DB"
+  printf 'state_connect_rows=%s\n' "$state_count"
+  printf 'daily_usage_customer_rows=%s\n' "$daily_count"
+  printf 'state_connect_retention_days=%s\n' "$STATE_DAYS"
+  printf 'daily_usage_customer_retention_days=%s\n' "$USAGE_DAYS"
+  printf 'journal_retention_days=%s\n' "$JOURNAL_DAYS"
+} > "$out/MANIFEST.txt"
+find "$out" -maxdepth 1 -type f -name '*.gz' -print0 | xargs -0 -r sha256sum > "$out/SHA256SUMS"
+chmod 0600 "$out"/*
+
+# Verify source row counts did not change across archive generation; abort before delete if changed.
+state_now=$(mysql -Nse "SELECT COUNT(*) FROM ${DB}.state_connect WHERE date_disconnect < ${cut_state}")
+daily_now=$(mysql -Nse "SELECT COUNT(*) FROM ${DB}.daily_usage_customer WHERE date < ${cut_daily}")
+[[ "$state_now" == "$state_count" ]] || fail 'state_connect old-row count changed during archive; source rows retained'
+[[ "$daily_now" == "$daily_count" ]] || fail 'daily_usage_customer old-row count changed during archive; source rows retained'
+
+# Delete only rows covered by verified archives, in small batches to limit lock time.
+delete_batches(){
+  local table="$1" predicate="$2" expected="$3" removed=0 n
+  while :; do
+    n=$(mysql -Nse "DELETE FROM ${DB}.${table} WHERE ${predicate} LIMIT 5000; SELECT ROW_COUNT();")
+    n=$(printf '%s\n' "$n" | tail -n1)
+    [[ "$n" =~ ^[0-9]+$ ]] || fail "could not read delete count for $table"
+    (( n == 0 )) && break
+    removed=$((removed+n))
+    (( removed <= expected )) || fail "delete count exceeded archived count for $table"
+    sleep 0.2
+  done
+  [[ "$removed" == "$expected" ]] || fail "deleted $removed rows from $table but archived $expected; investigate immediately"
+  log "deleted $removed archived rows from $table"
+}
+(( state_count == 0 )) || delete_batches state_connect "date_disconnect < ${cut_state}" "$state_count"
+(( daily_count == 0 )) || delete_batches daily_usage_customer "date < ${cut_daily}" "$daily_count"
+
+# Bound system journal; its >30-day data has already been archived above.
+journalctl --quiet --vacuum-time="${JOURNAL_DAYS}d" >/dev/null
+
+# Safe package cache cleanup only; do not touch Redis, PHP sessions, live sockets, or application state.
+apt-get clean >/dev/null 2>&1 || log 'WARNING: apt cache cleanup failed'
+
+# Remove only the known stopped integration-test MariaDB directory created by this project.
+if [[ -d /var/tmp/ovl-mysql-it.JKxuC2 ]] && ! pgrep -af '[m]ariadbd.*ovl-mysql-it.JKxuC2|[m]ysqld.*ovl-mysql-it.JKxuC2' >/dev/null; then
+  rm -rf --one-file-system /var/tmp/ovl-mysql-it.JKxuC2
+  log 'removed the known stopped isolated integration-test directory'
+fi
+
+# Keep maintenance archives for two years; never prune the current run.
+find "$ARCHIVE_ROOT" -mindepth 1 -maxdepth 1 -type d -mtime +"${ARCHIVE_DAYS}" -print -exec rm -rf --one-file-system {} +
+
+# Post-clean checks: core services and databases must still answer.
+for unit in "${critical[@]}"; do systemctl is-active --quiet "$unit" || fail "service became unhealthy after cleanup: $unit"; done
+mysqladmin ping --silent >/dev/null || fail 'MariaDB failed post-clean ping'
+redis-cli PING 2>/dev/null | grep -qx PONG || fail 'Redis failed post-clean ping'
+log "SUCCESS; archive=$out; state_connect archived/deleted=$state_count; daily_usage_customer archived/deleted=$daily_count"
+trap - EXIT
