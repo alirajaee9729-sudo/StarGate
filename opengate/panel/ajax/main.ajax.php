@@ -2,7 +2,22 @@
 require_once dirname(dirname(__FILE__)) . '/lib/config.inc.php';
 $users->justUser();
 
+function ovl_form_timestamp($value) {
+    if (!is_scalar($value) || !ctype_digit((string)$value)) return null;
+    $n=(int)$value;
+    if ($n>=100000000000) $n=(int)floor($n/1000);
+    return $n>=946684800 && $n<=4102444800 ? $n : null;
+}
 if(Input::exists()) {
+    if (in_array(Input::get('rule'), ['add-customer','add-online-customer','add-radius-customer','add-recovery-customer','edit-customer'], true)) {
+        $start=ovl_form_timestamp(Input::get('date_start1'));
+        $end=ovl_form_timestamp(Input::get('date_end1'));
+        if ($start===null || $end===null || $end<$start) {
+            echo json_encode(['success'=>false,'error'=>true,'msg'=>'تاریخ شروع و پایان بسته را درست وارد کنید']);
+            exit;
+        }
+    }
+
     $customer = new customer;
     // Representatives may only operate on customers they own.
     if ($users->isAgent()) {
@@ -27,8 +42,8 @@ if(Input::exists()) {
             'customer_name' => Input::get('customer_name1'),
             'mobile'        => Input::get('mobile1'),
             'connect_way'   => Input::get('connect_way1'),
-            'date_start'    => substr(Input::get('date_start1'),0,-3),
-            'date_end'      => substr(Input::get('date_end1'),0,-3),
+            'date_start'    => ovl_form_timestamp(Input::get('date_start1')),
+            'date_end'      => ovl_form_timestamp(Input::get('date_end1')),
             'status'        => Input::get('status1'),
             'clearing'      => Input::get('clearing1'),
             'price'         => Input::get('price1'),
@@ -156,8 +171,8 @@ if(Input::exists()) {
             'customer_name' => Input::get('customer_name1'),
             'mobile'        => Input::get('mobile1'),
             'connect_way'   => Input::get('connect_way1'),
-            'date_start'    => substr(Input::get('date_start1'),0,-3),
-            'date_end'      => substr(Input::get('date_end1'),0,-3),
+            'date_start'    => ovl_form_timestamp(Input::get('date_start1')),
+            'date_end'      => ovl_form_timestamp(Input::get('date_end1')),
             'status'        => Input::get('status1'),
             'clearing'      => Input::get('clearing1'),
             'price'         => Input::get('price1'),
@@ -289,8 +304,8 @@ if(Input::exists()) {
             'customer_name' => Input::get('customer_name1'),
             'mobile'        => Input::get('mobile1'),
             'connect_way'   => Input::get('connect_way1'),
-            'date_start'    => substr(Input::get('date_start1'),0,-3),
-            'date_end'      => substr(Input::get('date_end1'),0,-3),
+            'date_start'    => ovl_form_timestamp(Input::get('date_start1')),
+            'date_end'      => ovl_form_timestamp(Input::get('date_end1')),
             'status'        => Input::get('status1'),
             'clearing'      => Input::get('clearing1'),
             'price'         => Input::get('price1'),
@@ -433,8 +448,8 @@ if(Input::exists()) {
             'customer_name' => Input::get('customer_name1'),
             'mobile'        => Input::get('mobile1'),
             'connect_way'   => Input::get('connect_way1'),
-            'date_start'    => substr(Input::get('date_start1'),0,-3),
-            'date_end'      => substr(Input::get('date_end1'),0,-3),
+            'date_start'    => ovl_form_timestamp(Input::get('date_start1')),
+            'date_end'      => ovl_form_timestamp(Input::get('date_end1')),
             'status'        => Input::get('status1'),
             'clearing'      => Input::get('clearing1'),
             'price'         => Input::get('price1'),
@@ -676,8 +691,8 @@ if(Input::exists()) {
             'customer_name' => Input::get('customer_name1'),
             'mobile'        => Input::get('mobile1'),
             'connect_way'   => Input::get('connect_way1'),
-            'date_start'    => substr(Input::get('date_start1'),0,-3),
-            'date_end'      => substr(Input::get('date_end1'),0,-3),
+            'date_start'    => ovl_form_timestamp(Input::get('date_start1')),
+            'date_end'      => ovl_form_timestamp(Input::get('date_end1')),
             'status'        => Input::get('status1'),
             'clearing'      => Input::get('clearing1'),
             'price'         => Input::get('price1'),
