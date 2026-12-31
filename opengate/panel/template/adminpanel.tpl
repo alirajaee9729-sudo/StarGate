@@ -9,43 +9,21 @@
         <div class="settings-hero-meta"><span class="settings-live-dot"></span><span>پنل مدیریت</span><span class="settings-meta-divider"></span><span><i class="bi bi-shield-check"></i> دسترسی امن</span></div>
     </header>
 
-    <div class="settings-overview" aria-label="خلاصه بخش‌های موجود">
-        
-        <div class="settings-overview-card"><span class="settings-overview-icon cyan"><i class="bi bi-server"></i></span><div><strong>تنظیمات سرور</strong><small>هویت، اتصال و مدیریت سرورها</small></div><span class="settings-overview-arrow"><i class="bi bi-arrow-up-left"></i></span></div>
-        <div class="settings-overview-card"><span class="settings-overview-icon violet"><i class="bi bi-diagram-3"></i></span><div><strong>RAS</strong><small>پارامترهای ارتباطی</small></div><span class="settings-overview-arrow"><i class="bi bi-arrow-up-left"></i></span></div>
-        <div class="settings-overview-card"><span class="settings-overview-icon amber"><i class="bi bi-shield-lock"></i></span><div><strong>کنترل‌شده</strong><small>تغییرات حساس با تأیید</small></div><span class="settings-overview-arrow"><i class="bi bi-check2-shield"></i></span></div>
-    </div>
-
+<nav class="settings-topnav" id="settingsSidebar" aria-label="بخش‌های تنظیمات"><a class="settings-nav-link" href="dashboard"><i class="bi bi-speedometer2"></i><span>داشبورد</span></a>
+<a class="settings-nav-link active" href="#serverlist" id="serverlist-tab" data-bs-toggle="tab" data-bs-target="#serverlist" role="tab" aria-controls="serverlist" aria-selected="true"><i class="bi bi-server"></i><span>تنظیمات سرور</span></a>
+<a class="settings-nav-link" href="#ras" id="ras-tab" data-bs-toggle="tab" data-bs-target="#ras" role="tab" aria-controls="ras" aria-selected="false"><i class="bi bi-diagram-3"></i><span>تنظیمات RAS</span></a>
+<a class="settings-nav-link" href="#protocols" id="protocols-tab" data-bs-toggle="tab" data-bs-target="#protocols" role="tab" aria-controls="protocols" aria-selected="false"><i class="bi bi-router"></i><span>پروتکل‌ها و شبکه</span></a>
+<a class="settings-nav-link" href="#security" id="security-tab" data-bs-toggle="tab" data-bs-target="#security" role="tab" aria-controls="security" aria-selected="false"><i class="bi bi-shield-lock"></i><span>امنیت و نشست‌ها</span></a>
+<a class="settings-nav-link" href="#audit" id="audit-tab" data-bs-toggle="tab" data-bs-target="#audit" role="tab" aria-controls="audit" aria-selected="false"><i class="bi bi-journal-text"></i><span>گزارش فعالیت</span></a>
+<a class="settings-nav-link" href="#general" id="general-tab" data-bs-toggle="tab" data-bs-target="#general" role="tab" aria-controls="general" aria-selected="false"><i class="bi bi-sliders"></i><span>تنظیمات عمومی</span></a>
+<a class="settings-nav-link" href="#database" id="database-tab" data-bs-toggle="tab" data-bs-target="#database" role="tab" aria-controls="database" aria-selected="false"><i class="bi bi-database"></i><span>دیتابیس و بکاپ</span></a>
+<a class="settings-nav-link" href="#monitoring" id="monitoring-tab" data-bs-toggle="tab" data-bs-target="#monitoring" role="tab" aria-controls="monitoring" aria-selected="false"><i class="bi bi-activity"></i><span>مانیتورینگ</span></a>
+<a class="settings-nav-link" href="#maintenance" id="maintenance-tab" data-bs-toggle="tab" data-bs-target="#maintenance" role="tab" aria-controls="maintenance" aria-selected="false"><i class="bi bi-tools"></i><span>نگهداری و آرشیو</span></a>
+<a class="settings-nav-link" href="#notifications" id="notifications-tab" data-bs-toggle="tab" data-bs-target="#notifications" role="tab" aria-controls="notifications" aria-selected="false"><i class="bi bi-bell"></i><span>اعلان‌ها</span></a>
+<a class="settings-nav-link" href="#brand" id="brand-tab" data-bs-toggle="tab" data-bs-target="#brand" role="tab"><i class="bi bi-palette"></i><span>هویت و لوگوی سایت</span></a></nav>
     <div class="settings-layout">
-        <button type="button" class="settings-mobile-toggle" id="settingsSidebarToggle" aria-controls="settingsSidebar" aria-expanded="false"><i class="bi bi-list"></i><span>فهرست تنظیمات</span><i class="bi bi-chevron-down"></i></button>
-        <div class="settings-sidebar-backdrop" id="settingsSidebarBackdrop"></div>
-        <aside class="settings-sidebar" id="settingsSidebar" aria-label="دسته‌بندی تنظیمات">
-            <div class="settings-sidebar-head"><span class="settings-sidebar-mark"><i class="bi bi-grid-1x2-fill"></i></span><div><strong>تنظیمات سرور</strong><small>SERVER SETTINGS</small></div><button type="button" class="settings-sidebar-close" id="settingsSidebarClose" aria-label="بستن منو"><i class="bi bi-x-lg"></i></button></div>
-            <div class="settings-nav-caption">زیرساخت</div>
-            <nav class="settings-nav nav flex-column" role="tablist" aria-label="تنظیمات زیرساخت">
-                <a class="settings-nav-link active" href="#serverlist" id="serverlist-tab" data-bs-toggle="tab" data-bs-target="#serverlist" role="tab" aria-controls="serverlist" aria-selected="true"><i class="bi bi-server"></i><span>تنظیمات سرور</span><i class="bi bi-chevron-left nav-chevron"></i></a>
-                <a class="settings-nav-link" href="#ras" id="ras-tab" data-bs-toggle="tab" data-bs-target="#ras" role="tab" aria-controls="ras" aria-selected="false"><i class="bi bi-diagram-3"></i><span>تنظیمات RAS</span><i class="bi bi-chevron-left nav-chevron"></i></a>
-                <a class="settings-nav-link" href="#protocols" id="protocols-tab" data-bs-toggle="tab" data-bs-target="#protocols" role="tab" aria-controls="protocols" aria-selected="false"><i class="bi bi-router"></i><span>پروتکل‌ها و شبکه</span></a>
-            </nav>
-            <div class="settings-nav-caption">مدیریت دسترسی</div>
-            <nav class="settings-nav nav flex-column" role="tablist" aria-label="مدیریت دسترسی">
-                <a class="settings-nav-link" href="#security" id="security-tab" data-bs-toggle="tab" data-bs-target="#security" role="tab" aria-controls="security" aria-selected="false"><i class="bi bi-shield-lock"></i><span>امنیت و نشست‌ها</span></a>
-                <a class="settings-nav-link" href="#audit" id="audit-tab" data-bs-toggle="tab" data-bs-target="#audit" role="tab" aria-controls="audit" aria-selected="false"><i class="bi bi-journal-text"></i><span>گزارش فعالیت</span></a>
-            </nav>
-            <div class="settings-nav-caption">سیستم</div>
-            <nav class="settings-nav nav flex-column" role="tablist" aria-label="تنظیمات سیستم">
-                <a class="settings-nav-link" href="#general" id="general-tab" data-bs-toggle="tab" data-bs-target="#general" role="tab" aria-controls="general" aria-selected="false"><i class="bi bi-sliders"></i><span>تنظیمات عمومی</span></a>
-                <a class="settings-nav-link" href="#database" id="database-tab" data-bs-toggle="tab" data-bs-target="#database" role="tab" aria-controls="database" aria-selected="false"><i class="bi bi-database"></i><span>دیتابیس و بکاپ</span></a>
-                <a class="settings-nav-link" href="#monitoring" id="monitoring-tab" data-bs-toggle="tab" data-bs-target="#monitoring" role="tab" aria-controls="monitoring" aria-selected="false"><i class="bi bi-activity"></i><span>مانیتورینگ</span></a>
-                <a class="settings-nav-link" href="#maintenance" id="maintenance-tab" data-bs-toggle="tab" data-bs-target="#maintenance" role="tab" aria-controls="maintenance" aria-selected="false"><i class="bi bi-tools"></i><span>نگهداری و آرشیو</span></a>
-                <a class="settings-nav-link" href="#notifications" id="notifications-tab" data-bs-toggle="tab" data-bs-target="#notifications" role="tab" aria-controls="notifications" aria-selected="false"><i class="bi bi-bell"></i><span>اعلان‌ها</span></a>
-                <a class="settings-nav-link" href="#brand" id="brand-tab" data-bs-toggle="tab" data-bs-target="#brand" role="tab"><i class="bi bi-palette"></i><span>هویت و لوگوی سایت</span><i class="bi bi-chevron-left nav-chevron"></i></a>
-            </nav>
-            <div class="settings-sidebar-foot"><i class="bi bi-info-circle"></i><span>گزارش وضعیت هر پنج دقیقه به‌روز می‌شود.</span></div>
-        </aside>
-
         <main class="settings-main">
-            <div class="settings-main-top"><div><span class="settings-eyebrow">OPEN GATE CONTROL PANEL</span><h2>مدیریت و پیکربندی</h2></div><span class="settings-main-note"><i class="bi bi-lock"></i> تغییرات شبکه به صورت پیش‌نویس ذخیره می‌شوند</span></div>
+            
             <div class="tab-content" id="tab-setting-main">
                 <div class="tab-pane fade" id="tunnel" role="tabpanel" aria-labelledby="tunnel-tab" hidden>
                     <div class="row pt-4">
@@ -339,5 +317,23 @@
  window.addEventListener('hashchange',activate);
  window.addEventListener('load',activate);
 })();
+</script>{/literal}
+{literal}<style>
+body.opengate-app .settings-layout{display:block!important}
+body.opengate-app .settings-topnav{display:flex;flex-wrap:wrap;gap:7px;margin:0 0 18px;padding:12px;border:1px solid #294660;border-radius:14px;background:#0d2036}
+body.opengate-app .settings-topnav .settings-nav-link{display:inline-flex;align-items:center;gap:7px;min-height:40px;padding:8px 12px;border-radius:9px;white-space:nowrap}
+@media(max-width:767px){body.opengate-app .settings-topnav{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin}body.opengate-app .settings-topnav .settings-nav-link{flex:0 0 auto}}
+</style>
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+ const nav=document.getElementById('settingsSidebar');
+ if(!nav)return;
+ function activate(){
+  const target=document.getElementById(location.hash.slice(1)+'-tab');
+  if(target && nav.contains(target)) bootstrap.Tab.getOrCreateInstance(target).show();
+ }
+ window.addEventListener('hashchange',activate);
+ activate();
+});
 </script>{/literal}
 {include file="global/footer.tpl"}
