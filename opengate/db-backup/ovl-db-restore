@@ -1,0 +1,76 @@
+#!/usr/bin/python3
+"""Runs only after explicit panel confirmation. Pre-backup and rollback are mandatory."""
+import fcntl,json,os,runpy,subprocess,tempfile,time
+from pathlib import Path
+C=runpy.run_path('/usr/local/sbin/ovl-db-control',run_name='ovl_library')
+B=C['B'];sql=C['sql'];atomic=C['atomic'];audit=C['audit']
+def system(*args):
+ return subprocess.run(['systemctl',*args],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,timeout=120)
+def active(u):
+ return subprocess.check_output(['systemctl','show',u,'-p','ActiveState','--value'],text=True).strip() in ('active','activating','reloading')
+def state(s,**kw):atomic(B/'restore-state.json',dict(state=s,at=int(time.time()),**kw))
+def apply(i):
+ with tempfile.TemporaryDirectory(dir=B) as td:
+  raw=Path(td)/'dump.sql';C['unpack'](C['file'](i),raw)
+  C['loadsql'](raw,'opengate')
+  if sql('SELECT 1')!='1':raise ValueError('database check')
+def main():
+ time.sleep(3)
+ with (B/'lock').open('a') as lock:
+  fcntl.flock(lock,fcntl.LOCK_EX)
+  i=json.loads((B/'pending.json').read_text())['id']
+  C['validate'](C['file'](i))
+  timers=subprocess.check_output(['systemctl','list-units','--type=timer','--state=active','--no-legend','--plain'],text=True)
+  timers=[x.split()[0] for x in timers.splitlines() if x.split() and x.split()[0].startswith(('ovl-','ovs-','opengate-maintenance.','ovs.timer'))]
+  services=['apache2.service','freeradius.service','go-auth-api.service','go-status-api.service',
+   'ovl-wg-api.service','ovl-unified-shadow-api.service','restart-ovs.service','ovs.service']
+  jobs=[t.removesuffix('.timer')+'.service' for t in timers]
+  ordered=list(dict.fromkeys(timers+services))
+  running=[u for u in ordered if active(u)]
+  stopped=[];backup=None;changed=False;safe=True
+  state('stopping',id=i)
+  try:
+   for u in [x for x in running if x in timers]:
+    system('stop',u);stopped.append(u)
+   deadline=time.monotonic()+180
+   while any(active(u) for u in jobs):
+    if time.monotonic()>deadline:raise ValueError('scheduled job still running')
+    time.sleep(1)
+   for u in [x for x in running if x not in timers]:
+    system('stop',u);stopped.append(u)
+   # All known writers are stopped. A validated recovery point is mandatory.
+   state('backup',id=i);backup=C['create']()
+   state('restoring',id=i,backup=backup);changed=True
+   apply(i)
+   system('start','ovs-auth-redis-sync.service')
+   state('success',id=i,backup=backup)
+   audit('restore',True,'بازیابی کامل انجام شد؛ پشتیبان پیش از بازیابی محفوظ است')
+  except Exception:
+   if changed and backup:
+    try:
+     apply(backup);system('start','ovs-auth-redis-sync.service')
+     state('rolled_back',id=i,backup=backup)
+     audit('restore',False,'بازیابی ناموفق بود؛ پشتیبان پیش از عملیات بازگردانده شد')
+    except Exception:
+     safe=False;state('rollback_failed',id=i,backup=backup)
+     audit('restore',False,'بازگشت خودکار ناموفق بود؛ سرویس‌های متوقف‌شده نیازمند بررسی مدیر هستند')
+   else:
+    state('aborted',id=i,backup=backup)
+    audit('restore',False,'پیش‌نیاز یا پشتیبان ناموفق بود؛ ورود به دیتابیس آغاز نشد')
+  finally:
+   if safe:
+    failures=[]
+    for u in reversed(stopped):
+     try:system('start',u)
+     except Exception:failures.append(u)
+    if failures:
+     state('service_start_failed',id=i,backup=backup)
+     audit('restore',False,'راه‌اندازی بعضی سرویس‌ها ناموفق بود؛ بررسی مدیر لازم است')
+   (B/'pending.json').unlink(missing_ok=True)
+if __name__=='__main__':
+ try:main()
+ except Exception:
+  try:
+   state('failed');audit('restore',False,'بازیابی آغاز نشد یا بررسی پیش‌نیاز ناموفق بود')
+  except Exception:pass
+  raise
