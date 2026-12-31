@@ -45,8 +45,8 @@
                          <td class="date_start align-middle">{$custExpired->date_start}</td>
                          <td class="date_end align-middle">{$custExpired->date_end}</td>
                          <!-- -->
-                         <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$custExpired->comment}">{$custExpired->comment|truncate:40}</td>
-                         <td class="edit align-middle"><div class="package-state" aria-label="وضعیت بسته">{if !$custExpired->package_known}نامشخص{else}{if $custExpired->package_quota_ended}اتمام حجم{/if}{if $custExpired->package_quota_ended && $custExpired->package_time_ended}، {/if}{if $custExpired->package_time_ended}اتمام زمان{/if}{if !$custExpired->package_quota_ended && !$custExpired->package_time_ended}عادی{/if}{/if}</div><a href="adduser?action=edit&cid={$custExpired->id}" target="_blank" class="bi bi-pencil-square"></a></td>
+                         <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$custExpired->comment}">{$custExpired->comment|truncate:40}<div class="package-state" aria-label="وضعیت بسته">{if !$custExpired->package_known}نامشخص{else}{if $custExpired->package_quota_ended}اتمام حجم{/if}{if $custExpired->package_quota_ended && $custExpired->package_time_ended}، {/if}{if $custExpired->package_time_ended}اتمام زمان{/if}{if !$custExpired->package_quota_ended && !$custExpired->package_time_ended}عادی{/if}{/if}</div></td>
+                         <td class="edit align-middle"><a href="adduser?action=edit&cid={$custExpired->id}" target="_blank" class="bi bi-pencil-square"></a></td>
                          {if $custExpired->blocked == 'no'}
                          <td class="stop align-middle" data="{$custExpired->id}"><a href="" data="{$custExpired->id}" class="bi bi-x-circle"></a></td>
                          {else}
@@ -75,8 +75,8 @@
                         <td class="date_start align-middle">{$custex->date_start}</td>
                         <td class="date_end align-middle">{$custex->date_end}</td>
                         <!-- -->
-                        <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$custex->comment}">{$custex->comment|truncate:40}</td>
-                        <td class="edit align-middle"><div class="package-state" aria-label="وضعیت بسته">{if !$custex->package_known}نامشخص{else}{if $custex->package_quota_ended}اتمام حجم{/if}{if $custex->package_quota_ended && $custex->package_time_ended}، {/if}{if $custex->package_time_ended}اتمام زمان{/if}{if !$custex->package_quota_ended && !$custex->package_time_ended}عادی{/if}{/if}</div><a href="adduser?action=edit&cid={$custex->id}" target="_blank" class="bi bi-pencil-square"></a></td>
+                        <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$custex->comment}">{$custex->comment|truncate:40}<div class="package-state" aria-label="وضعیت بسته">{if !$custex->package_known}نامشخص{else}{if $custex->package_quota_ended}اتمام حجم{/if}{if $custex->package_quota_ended && $custex->package_time_ended}، {/if}{if $custex->package_time_ended}اتمام زمان{/if}{if !$custex->package_quota_ended && !$custex->package_time_ended}عادی{/if}{/if}</div></td>
+                        <td class="edit align-middle"><a href="adduser?action=edit&cid={$custex->id}" target="_blank" class="bi bi-pencil-square"></a></td>
                         {if $custex->blocked == 'no'}
                         <td class="stop align-middle" data="{$custex->id}"><a href="" data="{$custex->id}" class="bi bi-x-circle"></a></td>
                         {else}
@@ -102,8 +102,8 @@
                         <td class="mobile align-middle">{$cust->mobile}</td>
                         <td class="date_start align-middle">{$cust->date_start}</td>
                         <td class="date_end align-middle">{$cust->date_end}</td>
-                        <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$cust->comment}">{$cust->comment|truncate:40}</td>
-                        <td class="edit align-middle"><div class="package-state" aria-label="وضعیت بسته">{if !$cust->package_known}نامشخص{else}{if $cust->package_quota_ended}اتمام حجم{/if}{if $cust->package_quota_ended && $cust->package_time_ended}، {/if}{if $cust->package_time_ended}اتمام زمان{/if}{if !$cust->package_quota_ended && !$cust->package_time_ended}عادی{/if}{/if}</div><a href="adduser?action=edit&cid={$cust->id}" target="_blank" class="bi bi-pencil-square"></a></td>
+                        <td class="comment align-middle" data-bs-toggle="tooltip" data-bs-placement="top" title="{$cust->comment}">{$cust->comment|truncate:40}<div class="package-state" aria-label="وضعیت بسته">{if !$cust->package_known}نامشخص{else}{if $cust->package_quota_ended}اتمام حجم{/if}{if $cust->package_quota_ended && $cust->package_time_ended}، {/if}{if $cust->package_time_ended}اتمام زمان{/if}{if !$cust->package_quota_ended && !$cust->package_time_ended}عادی{/if}{/if}</div></td>
+                        <td class="edit align-middle"><a href="adduser?action=edit&cid={$cust->id}" target="_blank" class="bi bi-pencil-square"></a></td>
                         {if $cust->blocked == 'no'}
                         <td class="stop align-middle" data="{$cust->id}"><a href="" data="{$cust->id}" class="bi bi-x-circle"></a></td>
                         {else}
@@ -124,8 +124,8 @@
 </div>
 {literal}
 <style>
-#list-customer .package-state{color:#d8eaff;font-size:.8rem;margin-bottom:6px;white-space:normal}
-@media(max-width:767px){body.opengate-app #list-customer td.edit{flex-wrap:wrap}body.opengate-app #list-customer td.edit .package-state{flex-basis:100%;margin-bottom:8px}body.opengate-app #list-customer td.edit .package-state:before{content:'وضعیت بسته  ';color:#a7bfd6}}
+#list-customer .package-state{color:#d8eaff;font-size:.8rem;margin-top:8px;white-space:normal}
+@media(max-width:767px){body.opengate-app #list-customer td.comment{flex-wrap:wrap}body.opengate-app #list-customer td.comment .package-state{flex-basis:100%;margin-top:8px}body.opengate-app #list-customer td.comment .package-state:before{content:'وضعیت بسته  ';color:#a7bfd6}}
 </style>
 <script>
     $(document).ready(function() {
