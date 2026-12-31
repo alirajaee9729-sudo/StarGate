@@ -268,14 +268,23 @@
                   <form action="ajax/brand-save.php" method="post" enctype="multipart/form-data">
                     <input type="hidden" name="csrf" value="{$brand_csrf}">
                     <div class="row g-3">
-                    {foreach from=['name'=>'نام پنل','subtitle'=>'زیرعنوان','title'=>'عنوان اشتراک‌گذاری','description'=>'توضیحات اشتراک‌گذاری','url'=>'دامنه HTTPS'] key=k item=label}
+                    {foreach from=['name'=>'نام پنل','subtitle'=>'زیرعنوان','url'=>'دامنه HTTPS'] key=k item=label}
                       <div class="col-12"><label class="form-label">{$label}</label>
                       <input class="form-control" name="{$k}" value="{$brand[$k]|escape:'html'}" required></div>
                     {/foreach}
+                    <div class="col-12"><h4>متادیتای اشتراک‌گذاری</h4></div>
+                    <div class="col-12"><label for="metaTitle">عنوان لینک</label>
+                    <input id="metaTitle" class="form-control" name="title" value="{$brand.title|escape:'html'}" required></div>
+                    <div class="col-12"><label for="metaDescription">توضیحات لینک</label>
+                    <textarea id="metaDescription" class="form-control" name="description" rows="3" required>{$brand.description|escape:'html'}</textarea></div>
+                    <div class="col-12"><label for="metaImage">تصویر متادیتا PNG</label>
+                    <img src="asset/img/brand-share.png?v={$brand.share_version}" alt="پیش‌نمایش تصویر لینک" style="display:block;width:min(100%,360px);height:auto;margin:8px 0">
+                    <input id="metaImage" class="form-control" type="file" name="share" accept="image/png">
+                    <small>تصویر پیشنهادی ۱۲۰۰×۶۳۰ پیکسل است. در صورت بارگذاری نشدن، تصویر فعلی حفظ می‌شود.</small></div>
                     <div class="col-12"><label>لوگوی اصلی PNG</label><img src="brand-image.php?slot=logo" style="width:100px;height:100px;object-fit:contain;display:block"><input class="form-control" type="file" name="logo" accept="image/png"></div>
                     <div class="col-12"><label>اندازه‌ها به پیکسل، جداشده با ویرگول</label><input id="brandSizes" class="form-control" name="sizes" value="{foreach $brand.sizes as $n}{$n},{/foreach}"></div>
                     <div class="col-12" id="brandSlots"></div>
-                    <div class="col-12"><label>تصویر اشتراک‌گذاری PNG، اختیاری</label><input class="form-control" type="file" name="share" accept="image/png"></div>
+                    
                     <div class="col-12"><button class="btn btn-primary" type="submit">ذخیره هویت پنل</button></div>
                     </div>
                   </form>
