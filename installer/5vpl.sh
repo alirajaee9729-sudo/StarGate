@@ -174,8 +174,11 @@ class Wizard:
         api=b or l or i
         tls=d or i
         c['ENABLED']=','.join(active)
-        g=q('PROFILE','Defaults: ger1 or ger2','ger1',options('ger1','ger2'))
+        profile=q('PROFILE','New node profile/name',socket.gethostname().split('.')[0][:48],identifier)
+        g=q('REFERENCE','Use which server as defaults? (ger1 or ger2)','ger1',options('ger1','ger2'))
         first=g=='ger1'
+        c['PROFILE']=profile
+        c['REFERENCE']=g
         host=q("NODE_HOSTNAME","Node label (does not rename the OS)",socket.gethostname().split('.')[0][:48],
                pattern(r'[A-Za-z0-9][A-Za-z0-9.-]{0,47}',"Use a short hostname."))
         ident=q("SERVER_ID","OpenGate server identity for session hooks",host,identifier)
@@ -1055,7 +1058,7 @@ class Install:
 
 
 def fixture(mask,profile='ger1',changes=None,log=None):
-    vals={'PROFILE':profile,'WAN':'eth0','PUBLIC_IP':'192.0.2.31','GATE':'10.90.0.1',
+    vals={'PROFILE':'new-node','REFERENCE':profile,'WAN':'eth0','PUBLIC_IP':'192.0.2.31','GATE':'10.90.0.1',
           'NODE_HOSTNAME':'example-node','DOMAIN':'vpn.example.org','LE_EMAIL':'ops@example.org'}
     vals.update({'INSTALL_'+PREFIX[p]:('y' if (mask>>j)&1 else 'n') for j,p in enumerate(ORDER)})
     vals.update(changes or {})
