@@ -1,5 +1,8 @@
 # ⭐ StarGate — OVL Five-Protocol VPN Platform
 
+[راهنمای نصب و همهٔ پرسش‌ها](docs/installation.md#fa) · [English installation guide](docs/installation.md#en)
+
+**2.0.0 RC** — Fresh VM only. Start with --plan. Do not use this installer as an in-place upgrade of a running node.
 [فارسی](README.fa.md) · [English](README.en.md)
 
 StarGate is the independent OVL repository for five VPN protocols and dynamic OpenGate integration. It is intentionally separate from the BBR repository.
@@ -27,7 +30,7 @@ StarGate is the independent OVL repository for five VPN protocols and dynamic Op
 ## Install
 The current installer targets Ubuntu 22.04/24.04 and must be reviewed before use:
 ```bash
-sudo bash installer/5vpl.sh
+sudo bash installer/5vpl.sh --plan
 ```
 Do not run on a production host without reviewing its effects and creating a verified backup. The installer does not configure OpenGate panel/RAS logic.
 
@@ -40,4 +43,5 @@ Do not run on a production host without reviewing its effects and creating a ver
 - [Troubleshooting](docs/troubleshooting.fa.md)
 
 ## Current baseline
-Canonical OVL installer v1.0.7 is stored at `installer/5vpl.sh`. OpenGate changes are not yet deployed by this repository; they require source inventory, backup, compatibility review, and regression tests before production rollout.
+
+Offline checks only. End-to-end testing on a new VM and panel enrollment are still required.
