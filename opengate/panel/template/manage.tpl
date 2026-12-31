@@ -5,7 +5,9 @@
         {$msg}</h1>
     <div class="row pt-3">
         <div class="col-12">
-            <input type="text" autocomplete="off" class="form-control" placeholder="search cutomer" id="SearchCustomerMainbox">
+            <form method="get" action="manage" id="customerSearchForm">
+                <input type="search" name="q" value="{$searchTerm|escape:'html'}" autocomplete="off" class="form-control" placeholder="جستجوی نام، پروفایل یا موبایل" id="SearchCustomerMainbox">
+            </form>
         </div>
     </div>
     <div class="row pt-3">
@@ -117,7 +119,7 @@
                 </tbody>
             </table>
             {else}               
-            <h2>هیچ مشترکی موجود نیست</h2>
+            <h2>هیچ مشترکی یافت نشد</h2>
             {/if}
         </div>
     </div>
@@ -128,14 +130,14 @@
 @media(max-width:767px){body.opengate-app #list-customer td.comment{flex-wrap:wrap}body.opengate-app #list-customer td.comment .package-state{flex-basis:100%;margin-top:8px}body.opengate-app #list-customer td.comment .package-state:before{content:'وضعیت بسته  ';color:#a7bfd6}}
 </style>
 <script>
-    $(document).ready(function() {
-        $("#SearchCustomerMainbox").on("keyup", function(){
-            var value = $(this).val().toLowerCase();
-            $("#list-customer-tbody tr").filter(function() {
-                $(this).toggle($(this).text().indexOf(value) > -1)
-            });
+    (function(){
+        const input=document.getElementById('SearchCustomerMainbox');
+        let timer;
+        input.addEventListener('input',function(){
+            clearTimeout(timer);
+            timer=setTimeout(()=>document.getElementById('customerSearchForm').submit(),500);
         });
-    });
+    })();
 </script>
 {/literal}
 {include file="layout/status.manage.tpl"}
