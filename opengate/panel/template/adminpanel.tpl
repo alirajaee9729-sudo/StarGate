@@ -238,7 +238,24 @@
                     <section class="ovlp" data-panel="monitoring">در حال دریافت اطلاعات…</section>
                 </div>
                 <div class="tab-pane fade" id="maintenance" role="tabpanel" aria-labelledby="maintenance-tab">
-                    <section class="ovlp" data-panel="maintenance">در حال دریافت اطلاعات…</section>
+                    <section class="ovlp" id="maintenanceManager" data-csrf="{$brand_csrf}">
+                  <h2>نگهداری و آرشیو</h2>
+                  <p role="status" id="maintenanceMessage">در حال دریافت تنظیمات…</p>
+                  <form id="maintenanceForm" hidden>
+                    <div class="row g-3">
+                    <div class="col-md-6"><label>نگهداری نشست‌های اتصال (روز)</label><input class="form-control" name="state" type="number" min="1" max="3650" required></div>
+                    <div class="col-md-6"><label>نگهداری مصرف روزانه (روز)</label><input class="form-control" name="usage" type="number" min="1" max="3650" required></div>
+                    <div class="col-md-6"><label>نگهداری لاگ سیستم (روز)</label><input class="form-control" name="journal" type="number" min="1" max="3650" required></div>
+                    <div class="col-md-6"><label>نگهداری فایل‌های آرشیو (روز)</label><input class="form-control" name="archive" type="number" min="1" max="3650" required></div>
+                    <div class="col-md-6"><label>تناوب اجرا</label><select class="form-select" name="frequency"><option value="daily">روزانه</option><option value="weekly">هفتگی، دوشنبه</option><option value="monthly">ماهانه، روز اول</option></select></div>
+                    <div class="col-md-6"><label>ساعت اجرا، منطقه زمانی میزبان</label><input class="form-control" type="time" name="time" required></div>
+                    <div class="col-12"><button class="btn btn-primary" type="submit">ذخیره تنظیمات سرویس</button> <button class="btn btn-outline-info" type="button" id="maintenanceDry">بررسی آزمایشی بدون حذف</button></div>
+                    </div>
+                  </form>
+                  <h3 class="mt-4">گزارش اجراها</h3>
+                  <button type="button" class="btn btn-outline-secondary mb-2" id="maintenanceRefresh">تازه‌سازی گزارش</button>
+                  <div id="maintenanceLogs" style="max-height:420px;overflow:auto"></div>
+                </section>
                 </div>
                 <div class="tab-pane fade" id="brand" role="tabpanel">
                   <h3>هویت و لوگوی سایت</h3>
@@ -336,4 +353,5 @@ document.addEventListener('DOMContentLoaded',function(){
  activate();
 });
 </script>{/literal}
+<script src="asset/js/maintenance-manager.js?v=1" defer></script>
 {include file="global/footer.tpl"}
