@@ -146,12 +146,20 @@ def decrypt(src,dst,password):
 def active_units():
  data=cmd(['systemctl','list-units','--all','--no-legend','--plain','--no-pager']).decode()
  return [x.split()[0] for x in data.splitlines() if len(x.split())>=3 and x.split()[2] in ('active','activating') and (x.split()[0] in ('apache2.service','freeradius.service','redis-server.service','restart-ovs.service','ovs.service') or re.fullmatch(r'(?:ovl-|ovs-|go-|opengate-)[A-Za-z0-9_.@-]+\.(service|timer)',x.split()[0]))]
+def space(path,need):
+ p=Path(path)
+ while not p.exists():p=p.parent
+ if shutil.disk_usage(p).free < need+1024**3:raise ValueError('فضای آزاد دیسک کافی نیست')
 def export(dst,password,active=None):
  C['supported']()
+ entries=collect()
+ dbsize=int(C['sql']("SELECT COALESCE(SUM(DATA_LENGTH+INDEX_LENGTH),0) FROM information_schema.TABLES WHERE TABLE_SCHEMA='opengate'"))
+ space(B,4*dbsize+3*sum(e.get('size',0) for e in entries))
+ space('/var/lib/mysql',3*dbsize)
  with tempfile.TemporaryDirectory(dir=B) as td:
   td=Path(td);db=td/'database.sql';C['consistent_dump'](db)
+  if db.stat().st_size>512*1024**2:raise ValueError('حجم دیتابیس بیش از حد پشتیبانی‌شده است')
   acc=accounts().encode();validate_accounts(acc.decode())
-  entries=collect()
   manifest=dict(format=1,created=int(time.time()),hostname=socket.gethostname(),platform=platform(),
     addresses=ips(),units=units(),active=active if active is not None else active_units(),files=entries,database_sha256=sha(db),
     accounts_sha256=hashlib.sha256(acc).hexdigest(),schema=C['schema']('opengate'))
@@ -168,6 +176,8 @@ def export(dst,password,active=None):
  # Verify the encrypted output and restore the SQL in an isolated schema.
  with tempfile.TemporaryDirectory(dir=B) as td:unpack(dst,password,Path(td),True)
 def stage_db(raw,manifest,out):
+ if raw.stat().st_size>512*1024**2:raise ValueError('حجم دیتابیس بیش از حد پشتیبانی‌شده است')
+ space('/var/lib/mysql',raw.stat().st_size*3)
  s=secrets.token_hex(8);db='ovlrestore_'+s;u='ovlr_'+s;pw=secrets.token_hex(24)
  try:
   C['sql']("CREATE DATABASE "+db+" CHARACTER SET utf8mb4")
@@ -184,6 +194,7 @@ def stage_db(raw,manifest,out):
   C['sql']("DROP DATABASE IF EXISTS "+db)
   C['sql']("DROP USER IF EXISTS '"+u+"'@'localhost'")
 def unpack(src,password,td,checkdb=True):
+ space(td,os.path.getsize(src)*3)
  enc=td/'plain.tar.gz';decrypt(src,enc,password)
  seen=set();total=0;manifest=None;files={}
  with tarfile.open(enc,'r:gz') as tar:
@@ -376,10 +387,12 @@ def restore_worker():
     previous_active=active_units();state('stopping');stopped=pause()
     state('backup')
     pre=oldtd/'pre.ovlfull';export(pre,password,previous_active);backup=store_bundle(pre,'pre')
+    atomic(B/(backup+'.json'),dict(id=backup,created=int(time.time()),bytes=bundle(backup).stat().st_size,kind='pre_restore'))
     state('restoring',backup=backup);changed=True
     put(m,files,mapping,bool(req.get('force_keys')));apply_db(td);activate(m)
     state('success',backup=backup);audit('restore',True,'بازیابی کامل انجام شد')
    except Exception as e:
+    reason=str(e) if isinstance(e,ValueError) and any('\u0600'<=ch<='\u06ff' for ch in str(e)) else type(e).__name__
     if changed and backup:
      try:
       pause()
@@ -396,11 +409,11 @@ def restore_worker():
          except OSError:pass
         else:p.unlink()
       put(old,oldfiles,{},True);apply_db(rb);activate(old)
-      state('rolled_back',backup=backup);audit('restore',False,'بازیابی ناموفق بود؛ نسخه پیشین بازگردانده شد')
+      state('rolled_back',backup=backup);audit('restore',False,'بازیابی ناموفق بود؛ نسخه پیشین بازگردانده شد. علت: '+reason)
      except Exception:
-      safe=False;state('rollback_failed',backup=backup);audit('restore',False,'بازگشت ناموفق بود؛ بررسی مدیر لازم است')
+      safe=False;state('rollback_failed',backup=backup);audit('restore',False,'بازگشت ناموفق بود؛ بررسی مدیر لازم است. علت اولیه: '+reason)
     else:
-     state('aborted',backup=backup);audit('restore',False,'بازیابی پیش از تغییر داده متوقف شد')
+     state('aborted',backup=backup);audit('restore',False,'بازیابی پیش از تغییر داده متوقف شد. علت: '+reason)
      try:finish_old(stopped)
      except Exception:state('service_start_failed',backup=backup)
    finally:
@@ -501,7 +514,9 @@ if __name__=='__main__':
  except Exception as e:
   msg=str(e) if isinstance(e,ValueError) and any('\u0600'<=c<='\u06ff' for c in str(e)) else 'عملیات ناموفق؛ سازگاری، دسترسی یا فضای دیسک را بررسی کنید'
   if len(sys.argv)>1 and sys.argv[1]=='worker':
-   try:atomic(B/'state.json',dict(state='failed',at=int(time.time())))
+   try:
+    atomic(B/'state.json',dict(state='failed',at=int(time.time())))
+    audit('restore',False,msg)
    except Exception:pass
   else:
    try:audit('operation',False,msg)
