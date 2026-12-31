@@ -123,7 +123,7 @@ class customer {
                             } catch (Throwable $e) { error_log('[OVL password sync] '.get_class($e)); }
                         }
                         $this->insertProfileToDataUsage($data, $this->_lastId, 'main');
-                        AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, ['server'=>$data['server'] ?? '', 'type'=>$data['type'] ?? '', 'limit_gb'=>(float)($data['limit'] ?? 0), 'base_limit'=>$data['base_limit'] ?? 0]);
+                        AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, AgentAudit::creationDetails($data));
                         return true;
                     }
                     $this->_errorHandler->addError($this->_error['add_customer'], 'add_offline_customer');
@@ -172,7 +172,7 @@ class customer {
                 if($this->_db->insert('users',$data)){
                     $this->_lastId = $this->_db->lastInsertId();
                     $this->insertProfileToDataUsage($data, $this->_lastId, 'main');
-                    AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, ['server'=>$data['server'] ?? '', 'type'=>'ra', 'limit_gb'=>array_key_exists('limit', $data) ? (float)$data['limit'] : null, 'base_limit'=>$data['base_limit'] ?? 0]);
+                    AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, AgentAudit::creationDetails($data));
                     return true;
                 }
                 $this->_errorHandler->addError($this->_error['add_customer'], 'add_radius_customer');
@@ -564,8 +564,9 @@ class customer {
                 $cust_trash['trash'] = "yes";
                 $cust_trash['limit'] = 0;
                 $cust_trash['base_limit'] = 0;
-                if($this->edit_customer($cust_trash, $cust_id)) {
+                if($this->edit_customer($cust_trash, $cust_id, false)) {
                     $this->removeProfileFromDataUsage($data['profile_name'], $cust_id);
+                    AgentAudit::log('delete_user', $cust_id, $data['profile_name'], null, []);
                     return true;
                 }
                 $this->_errorHandler->addError($this->_error['UpdateCustToTrash'], 'revoke_customer');
@@ -914,7 +915,7 @@ class customer {
                         if($this->_db->insert('users',$data)){
                             $this->_lastId = $this->_db->lastInsertId();
                             $this->insertProfileToDataUsage($data, $this->_lastId, 'main');
-                            AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, ['server'=>$data['server'] ?? '', 'type'=>$data['type'] ?? '', 'limit_gb'=>(float)($data['limit'] ?? 0), 'base_limit'=>$data['base_limit'] ?? 0]);
+                            AgentAudit::log('create_user', $this->_lastId, $data['profile_name'] ?? null, null, AgentAudit::creationDetails($data));
                             return true;
                         }
                         $this->_errorHandler->addError($this->_error['add_customer'], 'add_online_customer');
