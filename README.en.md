@@ -1,5 +1,8 @@
 # StarGate — English Guide
 
+[راهنمای نصب و همهٔ پرسش‌ها](docs/installation.md#fa) · [English installation guide](docs/installation.md#en)
+
+**2.0.0 RC** — Fresh VM only. Start with --plan. Do not use this installer as an in-place upgrade of a running node.
 StarGate is the independent OVL repository, separate from BBR.
 
 ## Supported protocols
@@ -17,7 +20,7 @@ OpenVPN, WireGuard, Cisco-compatible SSL VPN (ocserv), L2TP/IPsec, and IKEv2/IPs
 Review the script, verify the target node, record existing services and ports, back up configuration, run during a maintenance window, then test services, authentication, accounting, quota, and disconnect behavior.
 
 ```bash
-sudo bash installer/5vpl.sh
+sudo bash installer/5vpl.sh --plan
 ```
 
 The installer manages VPN-node services only. OpenGate panel, RAS, user, and accounting logic belongs in `opengate/`.

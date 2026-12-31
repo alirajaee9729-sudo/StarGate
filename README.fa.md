@@ -1,12 +1,12 @@
 # راهنمای StarGate
 
+[راهنمای نصب و همهٔ پرسش‌ها](docs/installation.md#fa) · [English installation guide](docs/installation.md#en)
+
+**2.0.0 RC** — فقط برای ماشین تازه. نصب روی نود فعال یا اجرای مجدد برای ارتقا پشتیبانی نمی‌شود. ابتدا پیش‌نمایش بگیرید.
 StarGate مخزن مستقل پروژهٔ OVL است؛ جدا از BBR و با تفکیک روشن بین نصب نود VPN و منطق OpenGate.
 
 ## پروتکل‌ها
 OpenVPN، WireGuard، Cisco-compatible SSL VPN (ocserv)، L2TP/IPsec و IKEv2/IPsec.
-
-## نسخه نصب نود
-Installer در نسخهٔ 1.0.9 پلاگین‌های لازم strongSwan برای EAP-MSCHAPv2 و رمزنگاری استاندارد را نصب می‌کند و قالب PPP/L2TP را با احراز MSCHAPv2 و RADIUS صریح می‌سازد.
 
 ## پیش‌نیازهای نصب
 - Ubuntu 22.04/24.04 و دسترسی root
@@ -24,7 +24,7 @@ Installer در نسخهٔ 1.0.9 پلاگین‌های لازم strongSwan برا
 5. سرویس‌ها، لاگ‌ها، RADIUS، accounting، quota و disconnect را آزمایش کنید.
 
 ```bash
-sudo bash installer/5vpl.sh
+sudo bash installer/5vpl.sh --plan
 ```
 
 این installer فقط نود VPN را مدیریت می‌کند؛ منطق پنل، RAS، کاربران و accounting باید در `opengate/` بماند.
