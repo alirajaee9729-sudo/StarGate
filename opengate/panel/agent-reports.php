@@ -12,7 +12,7 @@ $to=isset($_GET['to']) && preg_match('/^\d{4}-\d{2}-\d{2}$/',$_GET['to']) ? strt
 $db=DB::getInstance();
 $where=' WHERE l.created_at BETWEEN ? AND ?'; $params=[$from,$to];
 if($agentId){$where.=' AND l.agent_id = ?';$params[]=$agentId;}
-$db->query("SELECT l.*, a.name AS agent_name, a.username AS agent_username, COALESCE(u.profile_name,l.profile_name) AS customer_username
+$db->query("SELECT l.*, a.name AS agent_name, a.username AS agent_username, COALESCE(u.profile_name,l.profile_name) AS customer_username, u.trash AS customer_trash, u.date_edit AS customer_edit_time
  FROM agent_activity_log l
  LEFT JOIN admin a ON a.id=l.agent_id
  LEFT JOIN users u ON u.id=l.customer_id".$where."
@@ -21,8 +21,16 @@ $logs=$db->results();
 foreach($logs as $x){
     $x->date_text=jDateTime::date('Y/m/d H:i',$x->created_at);
     $x->details_data=json_decode($x->details ?: '{}',true) ?: [];
+    // Older deletions were recorded as a quota change when moving to trash.
+    $legacyLimit=$x->details_data['changes']['limit'] ?? null;
+    if ($x->action_type==='change_limit' && $x->customer_trash==='yes'
+        && is_array($legacyLimit) && isset($legacyLimit['after'])
+        && (float)$legacyLimit['after']===0.0 && (int)$x->customer_edit_time===(int)$x->created_at)
+        $x->action_type='delete_user';
+
     $x->action_text=[
         'create_user'=>'ساخت کاربر',
+        'delete_user'=>'حذف کاربر',
         'reset_traffic'=>'ریست ترافیک',
         'change_limit'=>'تغییر حجم مجاز',
         'change_user'=>'ویرایش مشخصات کاربر',
@@ -79,6 +87,14 @@ foreach($logs as $x){
     $gb=function($v) {return (float)$v>0 ? rtrim(rtrim(number_format((float)$v,2,'.',''),'0'),'.').' گیگابایت' : 'نامحدود';};
     if ($x->action_type==='create_user') {
         $x->report_changes[]=['label'=>'حجم اولیه','before'=>null,'after'=>isset($x->details_data['limit_gb'])?$gb($x->details_data['limit_gb']):'ثبت نشده'];
+    }
+    if ($x->action_type==='create_user') {
+        $x->report_changes[]=['label'=>'مدت اولیه بسته','before'=>null,'after'=>isset($x->details_data['duration_days'])?rtrim(rtrim(number_format((float)$x->details_data['duration_days'],2,'.',''),'0'),'.').' روز':'ثبت نشده'];
+        $x->report_changes[]=['label'=>'تعداد نشست مجاز','before'=>null,'after'=>isset($x->details_data['sessions'])?(string)$x->details_data['sessions']:'ثبت نشده'];
+    }
+    if ($x->action_type==='delete_user') {
+        $x->report_changes=[['label'=>'وضعیت کاربر','before'=>null,'after'=>'حذف شد']];
+        continue;
     }
     $recordChanges=$x->details_data['changes'] ?? [];
     if ($x->action_type==='change_status') {
