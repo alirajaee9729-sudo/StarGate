@@ -17,6 +17,17 @@ class AgentAudit {
         } catch (Throwable $e) { error_log('AgentAudit: '.$e->getMessage()); return false; }
     }
 
+    public static function creationDetails($data) {
+        $start=$data['date_start'] ?? null;$end=$data['date_end'] ?? null;
+        return [
+            'server'=>$data['server'] ?? '', 'type'=>$data['type'] ?? '',
+            'limit_gb'=>isset($data['limit'])?(float)$data['limit']:null,
+            'sessions'=>isset($data['onsession'])?(int)$data['onsession']:null,
+            'duration_days'=>is_numeric($start)&&is_numeric($end)&&(int)$start>0&&(int)$end>=(int)$start
+                ? ((int)$end-(int)$start)/86400 : null
+        ];
+    }
+
     public static function changedFields($before, $after) {
         $fields=['auth_password'=>'رمز عبور','mobile'=>'موبایل','customer_name'=>'نام مشترک','limit'=>'حجم مجاز (GB)','base_limit'=>'مبنای محاسبه مصرف','status'=>'وضعیت','clearing'=>'وضعیت تسویه','date_end'=>'تاریخ پایان','price'=>'قیمت ثبت‌شده','blocked'=>'مسدودی','onsession'=>'تعداد نشست'];
         $changes=[];
