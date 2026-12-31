@@ -363,7 +363,7 @@ document.addEventListener('DOMContentLoaded',function(){
 </script>{/literal}
 <script src="asset/js/maintenance-manager.js?v=2" defer></script>
 <link rel="stylesheet" href="asset/css/db-backup.css?v=1">
-<script src="asset/js/db-backup.js?v=1" defer></script>
+<script src="asset/js/db-backup.js?v=2" defer></script>
 <link rel="stylesheet" href="asset/css/node-monitor.css?v=1">
 <script src="asset/js/node-monitor.js?v=1" defer></script>
 {include file="global/footer.tpl"}
