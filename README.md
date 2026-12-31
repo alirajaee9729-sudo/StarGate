@@ -43,7 +43,7 @@ If the preview is correct, start the installer on that same fresh node:
 sudo bash /root/5vpl.sh
 ~~~
 
-The installer asks whether to install or skip each protocol. It does not configure OpenGate panel/RAS enrollment. Read the [bilingual guide and full prompt reference](docs/installation.md) before applying the plan.
+The installer asks whether to install or skip each protocol. It does not configure OpenGate panel/RAS enrollment. Read the [bilingual guide and full prompt reference](https://github.com/alirajaee9729-sudo/StarGate/blob/installer/v2-five-protocols/docs/installation.md) before applying the plan.
 
 ## Documentation
 - [Persian guide](README.fa.md)
