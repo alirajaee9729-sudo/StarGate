@@ -108,6 +108,7 @@
 <li><a class="dropdown-item" href="adminpanel#monitoring">مانیتورینگ</a></li>
 <li><a class="dropdown-item" href="adminpanel#maintenance">نگهداری و آرشیو</a></li>
 <li><a class="dropdown-item" href="adminpanel#notifications">اعلان‌ها</a></li>
+<li><a class="dropdown-item" href="adminpanel#brand">هویت و لوگوی سایت</a></li>
 </ul></li>
               {/if}
               <li class="nav-item app-logout-item">
