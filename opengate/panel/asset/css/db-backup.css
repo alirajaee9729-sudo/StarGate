@@ -1,0 +1,10 @@
+#dbBackupManager{direction:rtl;background:#0d2036;border:1px solid #294660;color:#e6f2ff;border-radius:16px;padding:clamp(12px,3vw,24px);margin:16px 0;overflow-wrap:anywhere}
+#dbBackupManager h2,#dbBackupManager h3{color:#a9d7ff!important}
+#dbBackupManager .dbm-actions,#dbBackupManager .dbm-line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#dbBackupManager .dbm-line{border-bottom:1px solid #31506d;padding:8px 0}
+#dbBackupManager button{border:1px solid #426483;background:#183852;color:#d9ecff;border-radius:9px;padding:8px 12px;min-height:42px}
+#dbBackupManager .dbm-restore{background:#542c34;border-color:#a35963;color:#ffe3e7}
+#dbBackupManager input{max-width:100%;color:#e6f2ff}
+#dbBackupManager .dbm-message,#dbBackupManager .dbm-live,#dbBackupManager .dbm-selected{color:#a9d7ff}
+#dbBackupManager .dbm-logs{max-height:360px;overflow:auto}
+@media(max-width:600px){#dbBackupManager .dbm-actions{display:grid;grid-template-columns:1fr}#dbBackupManager .dbm-line{align-items:stretch}#dbBackupManager .dbm-line span{width:100%}}
