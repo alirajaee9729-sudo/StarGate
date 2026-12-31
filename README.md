@@ -28,11 +28,22 @@ StarGate is the independent OVL repository for five VPN protocols and dynamic Op
 6. Never commit passwords, RADIUS secrets, private keys, tokens, or production credentials.
 
 ## Install
-The current installer targets Ubuntu 22.04/24.04 and must be reviewed before use:
-```bash
-sudo bash installer/5vpl.sh --plan
-```
-Do not run on a production host without reviewing its effects and creating a verified backup. The installer does not configure OpenGate panel/RAS logic.
+The installer supports Ubuntu Server 22.04/24.04 and is intended for a **fresh VPN node only**. First download and verify the exact installer, then review the plan:
+
+~~~bash
+curl --fail --location --retry 3 --output /tmp/5vpl.sh https://raw.githubusercontent.com/alirajaee9729-sudo/StarGate/installer/v2-five-protocols/installer/5vpl.sh &&
+printf '%s\n' 'd30883266f1a44656ff41fb933e7acee559ad130dcdf9b3b08e0e132a6ca7186  /tmp/5vpl.sh' | sha256sum --check - &&
+sudo install -o root -g root -m 0700 /tmp/5vpl.sh /root/5vpl.sh &&
+sudo bash /root/5vpl.sh --plan
+~~~
+
+If the preview is correct, start the installer on that same fresh node:
+
+~~~bash
+sudo bash /root/5vpl.sh
+~~~
+
+The installer asks whether to install or skip each protocol. It does not configure OpenGate panel/RAS enrollment. Read the [bilingual guide and full prompt reference](docs/installation.md) before applying the plan.
 
 ## Documentation
 - [Persian guide](README.fa.md)
